@@ -1,171 +1,213 @@
-# Helper brief template (one research round = one archive)
+# Helper brief template and orchestration (one round = one archive)
 
-<!-- Sources of the template (MIT): xsigik/rodokmen-skill reference/zadani_pomocnika.md (Jindřich Šaršon and
-contributors; "control entry", closed list of images, at most ~50 images, state of every image);
-zbysekvoda/rodokmen-plus skills/paralelni-badani/SKILL.md (Zbyšek Voda; "by portal, not by person", verification
-wave, an uncertain reading is not a negative result, numbers assigned in advance). Extended with the experience of
-about 150 research rounds in one family project. -->
+<!-- Sources of the template (MIT):
+     - xsigik/rodokmen-skill reference/zadani_pomocnika.md (Jindřich Šaršon and contributors: control entry, closed
+       image list, <= ~50 images, per-image proof);
+     - zbysekvoda/rodokmen-plus skills/paralelni-badani/SKILL.md (Zbyšek Voda: by portal not by person, verification
+       wave, uncertain reading != negative result);
+     - extended with deterministic brief generation (tools/prepare_brief.py), zero-LLM output validation
+       (tools/check_findings.py), distilled helper rules (methodology/helper_rules.md), and single-tab browser rules. -->
 
-A helper (sub-agent) does not know the project – it knows only what is in the brief. So the main model
-(coordinator), **before writing the brief**:
+A helper (sub-agent) starts with a clean context — it knows only what is in its brief and the distilled rule sheet
+[`methodology/helper_rules.md`](helper_rules.md). Never ask a helper to load full `SKILL.md` or full `data/people.py` /
+`data/records.json`.
 
-1. **Orientation in the book** – take it from the `orientation` field in `data/volumes.json` and from
-   `python3 -I tools/searched_books.py --book <reference>` (what has already been searched in the book). Check it on
-   one image. A helper that has to find out where the book starts spends most of its run on orientation.
-2. **Control entry** – choose one already documented entry from the same book (person, date, image). The helper must
-   find it first; this proves it reads the right book and that images reach it.
-3. **Small batch:** 1 book / 1 parish / 1 archive, 4–6 people, **at most ~50 downloaded images per round**. Split a
-   longer book into more rounds (with hundreds of images a helper stops seeing part of them and does not notice).
-4. **By portal, not by person:** only one helper works on one archive at a time (they share the brake's limit). No
-   helpers at all on browser-only portals with daily limits (see the country guide).
-5. **Model:** a cheaper model (e.g. Sonnet) for searching and first reading of indexed, legible books. 17th–18th-century
-   Kurrent, faded leaves and books without an index (blind search) need a stronger model; give such a place as an exact
-   image and verify it yourself or send it to the independent review (Fable).
-6. **Login check:** if the round needs a login (FamilySearch, a library account), check it with one request first
-   (401 / "Sign in" = logged out – ask the user to log in; it is not a block).
-7. Fill in all `<…>` below and leave the rest unchanged. Save the brief as `work/brief_<round>_<branch>.md`.
+Generate the prefilled brief skeleton deterministically, then fill in the concrete search tasks:
+```bash
+python3 -I tools/prepare_brief.py person <k> volume <id|call_no> \
+  --round <N> --dir helper_r<N> --range <from-to> --output work/brief_r<N>.md
+```
+When the helper returns, validate its report deterministically before reading crops:
+```bash
+python3 -I tools/check_findings.py work/helpers/helper_r<N>/findings.md
+```
 
 ---
 
-## TEMPLATE – copy from this line
+## Preparation checklist (done by the coordinator before launching a helper)
 
-```
-# Brief – <portal> round <N>: <line / question in one sentence>
+1. **Orientation and control entry:** `tools/prepare_brief.py` preloads `orientation` from `data/volumes.json`, prior
+   searches from `data/research_log.md` (cross-check with `python3 -I tools/searched_books.py --book <ref>`), and
+   auto-picks an already-documented **control entry** from the same volume. If the volume has no documented entry yet,
+   verify one image yourself first and put that anchor entry into `## Control entry`. Without a verified control entry,
+   no negative ("not found") result from the helper counts.
+2. **Bounded batch & token discipline:**
+   - **1 volume / 1 parish / 1 archive**, 4–6 target questions, **at most ~50 downloaded images per round** (for MZA
+     Brno at most **10–15 images/day** IP-wide, `15 s` wait; other browser portals `>= 10 s` explicit wait — see
+     `reference/browser_archives.md`).
+   - **At most ~150 turns per helper:** when a helper reaches its scope or budget, it writes findings, reports where it
+     stopped, and exits; split longer books across follow-up rounds.
+   - Pass context via `python3 -I tools/info.py person <k> --short` and `info.py volume <id>` — never paste whole data
+     files.
+3. **One helper per archive:** never run two helpers against the same archive portal simultaneously (they share one IP
+   address and one `tools/polite.py` rate limit). Check `python3 -I tools/polite.py status` first; portals listed under
+   "Scripts forbidden" require a browser helper following `reference/browser_archives.md` (at most one browser helper at
+   a time).
+4. **Playwright single-tab rule:** every Playwright / FamilySearch brief must explicitly forbid opening new windows or
+   new tabs (they steal focus). Helpers select a single tab (`browser_tabs` `select`) and navigate sequentially inside
+   it without taking stray full-window screenshots. (In clients where swarm workers do not inherit MCP browser servers,
+   launch browser helpers as regular sub-agents with MCP tools enabled.)
+5. **Native full resolution always:** for `tools/aron_img.py` always specify level **`0`** (never thumbnail levels `1`
+   or `2` for reading, and never low-resolution screenshots).
+6. **Model routing & independent second-model review:**
+   - Use a capable standard model for indexed or moderately legible searches and first readings; route unindexed 17th–18th
+     century Kurrent, faded land books, and conflicting readings to your strongest paleography model.
+   - Schedule an **independent second-model review** (clean context, without seeing the first transcription — e.g.
+     Claude Fable or Gemini Carbon, in batches of 3–6 cropped entries, `<= ~20` turns) for every reading `< ~85%` or
+     with `(?)`, every key village that steers the next parish search, every conflict, and automatically every ~8
+     research rounds.
+7. **Output isolation:** save the brief as `work/brief_<round>_<branch>.md`; the helper writes **exclusively** inside
+   `work/helpers/<name>/` (`work/helpers/<name>/findings.md`), never into `data/`.
 
-You are a helper in searching for ancestors in registers. Your role is to FIND entries and READ them; the main
-model writes and verifies the data. Communicate in <language>.
+---
+
+## TEMPLATE – generated by `tools/prepare_brief.py` (copy or customize)
+
+```markdown
+# Helper brief – <portal> round <N>: <line / question in one sentence>
+
+You are an archival research helper. Your job is to FIND entries and READ them carefully; the main model verifies
+readings and writes to `data/`. Communicate in <language>.
+Read `methodology/helper_rules.md` first and follow it strictly.
 
 PROJECT: <absolute project path>   (run commands from the project root)
-OUTPUT:  work/helper_<branch>/findings.md   – write ONLY into the folder work/helper_<branch>/, never into data/
-CONTEXT (read first): <earlier findings files, people <numbers> in data/people.py – read only>
+OUTPUT:  work/helpers/<name>/findings.md   – write ONLY inside work/helpers/<name>/, NEVER into data/
+CONTEXT (read first):
+  - `methodology/helper_rules.md`
+  - `python3 -I tools/info.py person <k> --short`
+  - `python3 -I tools/info.py volume <volume_id>`
 
-## What we know (only facts with evidence)
-- <person (Kekulé number), what is documented, where (volume + image), what is only a hypothesis and how likely>
-- <what is already EXCLUDED / searched – so it is not searched again: book, images, years, log row>
+## Known facts (documented only)
+- **Target person `<k>`:** <Name (years), status, documented facts with volume + image, occupation>
+- **Known relatives:** <Child (k//2), Spouse (k^1), Father (2k), Mother (2k+1), related SIDE siblings/namesakes>
+- **Already searched / excluded in this volume (from `research_log.md`):**
+  - <log #row (date): range | searched | result – do not search proved ranges again>
 
-## Book (orientation verified by the main model)
-BOOK: <archive>, ref. <…>, id <full id>, kind <B/M/D>, years <…>, <number> images
-LAYOUT: <from orientation: sections, where years start, image ↔ folio/page conversion with its range of validity>
-STRUCTURE: <what is in which column; whether the index covers only deaths or is shared; language and script>
-IMAGES TO GO THROUGH: <closed list or range, e.g. images 99–140>; outside them only probes every <k> images.
-BUDGET: at most <≤ 50> downloaded images; full resolution only where there is a candidate.
+## Volume (orientation verified by the main model)
+BOOK: <archive>, call no. <ref>, key/id `<volume_id>`, kind <B/M/D>, years <…>, <count> images
+DESCRIPTION: <villages and parish structure>
+URL: <permalink to volume>
+LAYOUT (from `volumes.json` -> `orientation`):
+  - <sections by village, year anchors, scan <-> folio/page conversion (`tools/folio.py`), index pages>
+STRUCTURE: <column layout, language and script (Latin / German Kurrent / Czech / …), known place-name variants>
+IMAGES TO SEARCH: <closed list or range, e.g. img. 99–140>; outside this range only targeted probes every <step> images.
+BUDGET: at most 50 downloaded images (MZA Brno: at most 10–15 images/day, 15 s wait; other browsers: >= 10 s wait);
+at most ~150 turns; always full native resolution (ARON level `0`); in Playwright use 1 tab only, never new windows.
 
-## CONTROL ENTRY – find it first
-<name, date, village/house> on image <n> (<page>). If you do not find it, stop and write why –
-without it "not found" does not count for the other tasks.
+## Control entry – find this first
+- **<record_key>** – <title> (<date>) on **img. <n>** (<page/folio>)
+- Summary: <1–2 sentences of what is written there>
+If you cannot find it, stop immediately and report what is on img. <n> – without the control entry, negative results for
+the tasks below are invalid.
 
-## Tasks (in this order; for each the expected year ± range, village/house, parents/spouse)
-1. <…>
-2. <…>
-(If you do not finish something, write what and where you stopped – do not guess.)
+## Tasks (in this order; include expected year ± span, village/house no., parents/spouse)
+1. <Task 1>
+2. <Task 2>
+(If you run out of image or turn budget, write what you completed and where you stopped – never guess.)
 
-## Tools
-- image:   <portal tool command, e.g. python3 -I tools/aron_img.py <id> <image> <level 0|1|2> work/helper_<branch>/<file>.jpg [x0,y0,x1,y1]>
-           (download ONE image per command – the network guard rejects loops of several downloads in one command;
-            output only inside the project)
-- verify:  python3 -I tools/verify.py <image.jpg> x0,y0,x1,y1 work/helper_<branch>/verify_<x> [v] [--contrast]
-- book map (header probes): python3 -I tools/book_map.py <portal> <book> <from> <to> <step> --crop 0,0,1,0.2
-           -o work/helper_<branch>/map_x.jpg   (first check the number of images in the volume)
-- faded leaves: python3 -I tools/enhance.py <image.jpg> [x0,y0,x1,y1] --strips <N>   (show-through from the reverse
-           side: only raise levels, no background division)
-- <ImageMagick note for this computer, e.g. export PATH=/opt/local/bin:$PATH (ImageMagick 6: convert, not magick)>
-- before downloading, check whether the image is already in work/ (find work -name '*<image>*').
+## Tools & turn-saving rules
+- query data/log (never read whole data files):
+  `python3 -I tools/info.py person <k> --short`, `python3 -I tools/info.py search "<query>" --short`,
+  `python3 -I tools/log.py --search <word> --short`
+- download image (ONE image per command, always full native resolution = level `0` on ARON):
+  `python3 -I tools/aron_img.py <apu_id> <img> 0 work/helpers/<name>/<file>.jpg [x0,y0,x1,y1]`
+  (check `find work -name '*<img>*'` or `python3 -I tools/cache.py find "<url>"` before downloading)
+- verify crop / split entry:
+  `python3 -I tools/verify.py <image.jpg> x0,y0,x1,y1 work/helpers/<name>/verify_<x> [v] [--contrast]`
+- faded or dense Kurrent leaves (3–4 line contrast strips):
+  `python3 -I tools/enhance.py <image.jpg> [x0,y0,x1,y1] --strips <N>`
+- book header probes / folio interpolation:
+  `python3 -I tools/book_map.py <portal> <book> <from> <to> <step> --crop 0,0,1,0.2 -o work/helpers/<name>/map_x.jpg`
+  `python3 -I tools/folio.py <scan1>=<folio1> <scan2>=<folio2> <target_folio> [--page]`
+- validate your report before finishing:
+  `python3 -I tools/check_findings.py work/helpers/<name>/findings.md`
+- batch independent read-only calls, do not re-read already-read scans, and append to `findings.md` after every task.
 
-## Brake rules (network)
-- Archive websites ONLY through the project's tools or python3 -I tools/polite.py (curl, own scripts).
-- End of work on an archive = exit code 3 / message "stopped", response 403/429/503, timeout: STOP with this archive
-  AT ONCE, repeat nothing, work around nothing (other address, proxy, browser). Write it into the output with the time.
-- Browser (FamilySearch, browser-only portals): your own tab, 5–10 s between pages, no loops over a whole volume;
-  first check the login with one request (401 = logged out → stop and write it, it is NOT a block). Works that may only
-  be read: read only.
-- Never type passwords, never solve CAPTCHAs – stop and report.
+## Network brake & browser rules
+- Archive websites ONLY through project tools or `python3 -I tools/polite.py` (never `WebFetch` or direct `curl`).
+- Exit code `3` ("stopped"), HTTP `403`/`429`/`503`, "Access blocked", or repeated timeouts = STOP on this archive AT
+  ONCE. Never retry, never switch network/VPN/proxy/browser. Record the stop and timestamp in `findings.md`.
+- Browser portals (`reference/browser_archives.md`): single tab only (never open new tabs/windows), explicit wait
+  `>= 10 s` between pages (`15 s` on MZA), check login first (`401` / "Sign in" = logged out, not a block), user solves
+  every CAPTCHA and Terms modal, reading-only works (DNNT) are read-only.
 
-## Reading rules (from mistakes of past rounds)
-1. **Never write a fact you did not see on the image.** Uncertain reading "(?)", illegible "[…]". An uncertain
-   reading is NOT a negative result – record it as uncertain.
-2. **An image to read is at most ~2000 px** (larger is not displayed); read a candidate from a full-resolution crop
-   (verify.py). If an image does not display ("media removed", empty), stop and write which image.
-3. **An index line is only a candidate.** Read name, date, house and reference (fol./pag.) on the SAME line – in
-   slanted indexes it is easy to take the name from the neighbouring line. Verify every index line in the register
-   before reporting it. Indexes sometimes give the godparent instead of the child or a wrong date. "fol." in an index
-   may be the page or refer to the right page of the previous image; if it does not fit, look for another (ink)
-   pagination or a second series of the same year.
-4. **Two people of the same name in one village are common.** Identify only by TWO independent characteristics
-   (house + wife, both parents, godparents); otherwise "candidate". For each identification list the other bearers of
-   the name in the parish and why they do not fit.
-5. **Renumbered houses:** a different house number for the same family does not mean another family – and the same
-   number does not mean the same family. Keep a table house → holder by year before identifying.
-6. **Do not complete word fragments to what you are looking for.** Compare an illegible place with a legible entry by
-   the same hand (same form) and only then guess – with (?).
-7. **Age at death is often exaggerated** (old people by 5–15 years). Look for the baptism from −10 to +3 years of the
-   age; at marriage ±3 years. Age alone does not identify a person.
-8. **Dates:** 7ber/7bris = September, 8ber = October, 9ber = November, Xber = December. "Retour à la page…",
-   "vide pag." = the year continues elsewhere – find it before writing "not found". Volumes are often bound out of order
-   (inserted leaves of other years) – take the year from the header/entry, not from the image order.
-9. **Other-language names of places and people:** find them in advance (<list the known forms for this round>).
-   Surnames were sometimes written after the farm – look for aliases too.
-10. After EACH task write the result into findings.md at once (the run may end early – what is written is not lost).
-11. Delete large scans (full-resolution whole pages) after extraction; keep the crops crop_*.jpg and verify_*.jpg.
+## Key reading rules (full details in `methodology/helper_rules.md`)
+1. Never write a fact not visible on the scan; mark uncertain `(?)`, illegible `[…]` (`(?)` is not "not found").
+2. Compare every `< 85%` / `(?)` reading and every key village with clearly legible words by the **same hand on the
+   same page** (scribe-alphabet check) and note the comparison words.
+3. If an entry resists reading, run the 4-step check (resolution >= ~25 px/line, 3–4 line grayscale contrast strips,
+   scribe alphabet, parish/manor/holding context).
+4. An index line is a candidate only — read across the same row and verify on the register scan. Watch *hujus* in
+   inserted blocks (refers to the last explicitly named month), *provisus* != death date, and January old-year slips.
+5. Identify a person only by **two independent markers** (house no. + spouse, both parents, godparents) and list other
+   namesakes in the parish.
+6. Visually inspect every crop: zero browser UI, minimaps, black borders, or clipped letters/dates/margins/godparents.
 
-## OUTPUT FORMAT – work/helper_<branch>/findings.md
+## OUTPUT FORMAT – work/helpers/<name>/findings.md
 # <portal> round <N> – <topic> (helper, <date>)
 
 ## Control entry
-found / NOT found – image <n>, <what is really there>
+found / NOT FOUND – img. <n>, <what is actually written on the scan>
 
-## Ranges gone through
-| Volume (ref., id 8 chars) | Images | Years | Section | How (every entry / name column / probes; resolution) | Result | Evidence (with evidence / orientation only) |
-(also without a finding – so the same images are not searched again)
+## Searched ranges
+| Volume (ref., id) | Images | Years | Section | Method & resolution | Result | Proof (with evidence / orientation only) |
+|---|---|---|---|---|---|---|
 
-## Findings (for each)
-### ★ <date> <village house> – <kind>: <name> (Kekulé <k>, if any)
-- volume <ref.> (id <8 chars>), **image <n>, <left/right> page (<fol./pag.>), <order> entry**
-- coordinates of the entry (fractions of the whole page): x0,y0,x1,y1
-- crop: work/helper_<branch>/crop_<…>.jpg; link: <permalink command or URL>
-- transcription (faithful, abbreviations kept, (?) and […]): "…"
+## Findings
+### ★ <date> <village no. X> – <B/M/D/…>: <Name> (Kekulé <k>, if applicable)
+- volume <ref.> (id `<id>`), **img. <n>, <left/right> page (<fol./pag.>), <ordinal> entry**
+- coordinates (fractions of the whole page): x0,y0,x1,y1
+- crop: `work/helpers/<name>/crop_<key>.jpg`; link: <permalink>
+- orig (faithful, abbreviations kept, `(?)` and `[…]`): "…"
 - translation: …
-- godparents / witnesses / midwife (in full, with residence – they are clues)
-- reading certainty and identification certainty + why (two characteristics) + other candidates
+- godparents / witnesses / midwife (in full, with residences and trades)
+- reading certainty (`<%>`) & identification certainty (`<%>`): two independent markers + other namesakes ruled out
+  (+ same-page scribe-alphabet comparison notes whenever `< 85%` or `(?)`)
 
 ## Side findings
-<the same surname, the same house, godparents from the family – with the image>
+<same surname, same house number, or family godparents encountered along the way – with image number>
 
-## State of images (what I REALLY saw on each image) – EVIDENCE for every "not there"
-<image> – <date of the FIRST entry> <FIRST name> … <date of the LAST entry> <LAST name> – read zoomed (full-resolution
-crop, not the whole page scaled to the screen) / illegible / not downloaded (why)
-Consecutive ranges OVERLAP by one image (the last image of a range = the first image of the next).
-An image without first and last names and dates was gone through only for ORIENTATION; "not found" does not count for it.
+## Image status
+(MANDATORY PROOF for every "not found": adjacent ranges must overlap by 1 image; scans without first/last entry names
+and dates read at full zoom count as `orientation only`.)
+- img. <n> – <first entry date & name> … <last entry date & name> – read zoomed at full resolution / illegible / not
+  downloaded (reason)
 
-## Book orientation (newly found)
-<image = year / folio / section; starts of sections and indexes; misbound leaves> – the main model transfers it to
-`orientation`
+## Volume orientation
+<newly discovered year/village section boundaries, folio offsets, index ranges, misbound leaves>
 
 ## New clues and offline sources
-<what to search next and where; what exists only in the archive (for data/offline_sources.md)>
+<next online steps; physical-only volumes for `data/offline_sources.md` / `data/archive_requests.md`; every fact
+proposed for `people.py` must have its own record + crop proposal>
 
-## Summary (at most 20 lines)
-<findings with certainty, what was excluded, how many images downloaded, whether the brake intervened>
+## Summary
+<at most 20 lines: findings with certainty, what was excluded, images downloaded, whether the brake intervened>
 ```
 
 ---
 
-## After the helper returns (done by the main model)
-- Control entry or state of images missing → the result is incomplete, "not found" does not count.
-- **Read every finding yourself on the crop** (`tools/verify.py`) before it becomes `doc`. Distinguish "the entry is
-  documented" from "the link to the family is documented" – a name match from an index is a candidate, not proof.
-- **Who read it:** in `data/records.json` `"read_by"` = whoever read and wrote the entry (a helper whose reading you
-  only adopted goes into `read_by`, e.g. `"AI model Claude Sonnet 5 (18 Nov 2026)"`), and after your own check you go
-  into `"checked_by"` (`["AI model Claude Opus 5.5 (18 Nov 2026)"]`). Always the form "AI model Claude <Model>
-  <version> (<date>)". Shown on the record page (Read by / Checked by).
-- **Negative result only with evidence:** accept "it is not there" only for images where the helper gave the first and
-  last name and the date range read at zoom, with overlapping ranges. In the log mark each range **"with evidence"** or
-  **"orientation only"** – "searched, do not search again" applies only to the first.
-- Write the ranges gone through into the research log; transfer the book orientation into `orientation`.
-- **Impact on the texts:** after writing a finding search `data/story*.md`, `data/curiosities.md`, `data/lines.json`
-  and the `summary` of the people concerned (name, place, year) and update them – readable for the family, without
-  percentages and apparatus.
-- Key and disputed readings (Kurrent, identification of two namesakes) go to the **independent review** (Fable or
-  another model with clean context) automatically after about every 8 rounds, and at once when readings conflict.
-- Delete the round's large scans once extracted (the image cache keeps archive images); keep `findings.md`, crops and
-  verify images.
-- Insights about tools and portals go into `notes_for_skill.md`.
+## After the helper returns (done by the coordinator)
+
+1. **Run the deterministic validator first:**
+   `python3 -I tools/check_findings.py work/helpers/<name>/findings.md`
+   If `## Control entry` failed or `## Image status` lacks zoomed first/last entries with 1-image overlap, treat any
+   negative result strictly as **"orientation only"**, never as proved absence.
+2. **Verify every finding yourself on the image:** inspect `crops/<key>.jpg`, `sources/<key>.jpg`, and the highlight
+   preview `work/frame_<key>.jpg` (zero browser UI or minimap, zero clipped letters/margins/godparents; widen the crop
+   if `tools/frame.py` warns that a box is within `< 0.01` of an edge). Only after your visual check may an entry become
+   `doc`.
+3. **Write data via the project tools (all 6 steps):** `tools/write.py` (`volumes`, `records`, `transcripts`, `link`),
+   `tools/crop.py`, `tools/frame.py`, and `tools/person.py` (`--new`, `r+=`, `occ=`, `f+=`, `summary=`).
+   - Record model-neutral provenance in `data/records.json`: `"read_by"` = the helper's model (e.g.
+     `"AI model Claude Sonnet 5.5 (14 Dec 2026)"` or `"AI model Gemini 4 Neon (14 Dec 2026)"`), and `"checked_by"` =
+     your model after verification (`["AI model Claude Opus 5.5 (14 Dec 2026)"]`).
+4. **Update log, plans, orientation, and family texts in the same turn:**
+   - Append searched ranges (`with evidence` vs `orientation only`) and follow-up steps (`Next:` / `Remaining:` /
+     `Unsearched:`) to `data/research_log.md`; update `orientation` in `data/volumes.json` and `data/STATUS.md`
+     (`<= 8 KB`).
+   - Run `python3 -I tools/find_mentions.py "<Name>"` to update affected stories, curiosities, and person summaries,
+     then run `python3 -I tools/check.py`.
+5. **Independent second-model review & cleanup:** queue uncertain (`< ~85%`, `(?)`), key-village, or conflicting entries
+   (and every ~8 rounds) for a clean-context second model (e.g. Claude Fable or Gemini Carbon). Clean temporary full
+   scans with `python3 -I tools/clean_work.py` once extracted, keeping `findings.md` and `crop_*.jpg` / `verify_*.jpg`.
+   Record portal or tool lessons (without personal data) in `notes_for_skill.md`.

@@ -1,0 +1,20 @@
+[
+ {
+  "img": "sig_jan_novak_1919",
+  "person": 8,
+  "record": "sample_marriage_jan_novak_josefa_pokorna_1919",
+  "year": 1919,
+  "kind": "signature",
+  "text": "Jan Novák",
+  "caption": "Handwritten signature of groom Jan Novák in the Holice marriage register (1919, synthetic sample)."
+ },
+ {
+  "img": "sig_vaclav_kucera_1796",
+  "person": 208,
+  "record": "chrudim_marriage_vaclav_kucera_katerina_sladkova_1796",
+  "year": 1796,
+  "kind": "crosses",
+  "text": "+++ Václav Kučera, miller",
+  "caption": "Three-crosses mark of groom Václav Kučera, written out by the parish priest in Chrudim (1796, synthetic sample)."
+ }
+]

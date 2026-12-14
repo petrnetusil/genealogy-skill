@@ -1,0 +1,122 @@
+---
+// Village chronicles – overview with family line filter and optional inline SVG emblem from data/villages/*.json.
+import Base from '../../layouts/Base.astro';
+import { villages, people, lines, houses, href } from '../../lib/data.js';
+
+const housesByVillage = (houses ?? []).reduce((m, h) => {
+  const k = h.village;
+  if (k && h.lineSlug) (m[k] ??= []).push(h.lineSlug);
+  return m;
+}, {});
+
+const list = Object.entries(villages ?? {})
+  .map(([slug, v]) => {
+    const ls = new Set([
+      ...(v.people ?? []).map((s) => people[s]?.lineSlug).filter(Boolean),
+      ...(housesByVillage[v.name] ?? []),
+    ]);
+    const vLines = Object.values(lines)
+      .filter((l) => ls.has(l.slug))
+      .map((l) => l.slug);
+    return { slug, ...v, lines: vLines };
+  })
+  .sort((a, b) => (b.people?.length ?? 0) - (a.people?.length ?? 0) || a.name.localeCompare(b.name, 'en'));
+
+const lineList = Object.values(lines);
+const countByLine = Object.fromEntries(
+  lineList.map((l) => [l.slug, list.filter((v) => v.lines.includes(l.slug)).length]),
+);
+const filters = lineList.filter((l) => countByLine[l.slug] > 0);
+const plEvent = (n) => (n === 1 ? 'event' : 'events');
+const plAnc = (n) => (n === 1 ? 'ancestor' : 'ancestors');
+---
+<Base title="Villages" description="Chronicles of the villages and towns where our ancestors lived">
+  <h1>Villages where our ancestors lived</h1>
+  <p class="lead">What happened in our ancestors' villages and towns – wars, fires, epidemics, new schools and railways. Every event is verified in a source and also appears in each ancestor's Life story.</p>
+  {list.length === 0 && <p class="muted">No village chronicles have been added yet.</p>}
+
+  {filters.length > 1 && (
+    <nav class="line-filter" aria-label="Villages by family line">
+      <a class="chip" href="/villages/" data-line="" aria-current="page">All <span class="muted">{list.length}</span></a>
+      {filters.map((l) => (
+        <a class="chip" href={`/villages/?line=${l.slug}`} data-line={l.slug}><span class="dot" style={`background:${l.color}`}></span>{l.name} <span class="muted">{countByLine[l.slug]}</span></a>
+      ))}
+    </nav>
+  )}
+
+  {list.length > 0 && (
+    <div class="grid2">
+      {list.map((v) => {
+        const firstY = v.events?.[0]?.from;
+        const lastEv = v.events?.[v.events.length - 1];
+        const lastY = lastEv?.to ?? lastEv?.from;
+        const range = firstY != null ? (lastY && lastY !== firstY ? `${firstY}–${lastY}` : `${firstY}`) : '';
+        return (
+          <a
+            class="card card-link village-card"
+            href={href.village(v.slug)}
+            data-lines={v.lines.join(',')}
+            style={v.lines.length ? `--c:${lines[v.lines[0]].color}` : ''}
+          >
+            <div class="village-head">
+              <div class="village-head-txt">
+                <h3>{v.name}</h3>
+                {v.lines.length > 0 && (
+                  <div class="village-lines" aria-label="Family lines in this village">
+                    {v.lines.map((r) => (
+                      <span class="village-line-tag"><span class="dot" style={`background:${lines[r].color}`}></span>{lines[r].name}</span>
+                    ))}
+                  </div>
+                )}
+              </div>
+              {v.emblem?.svg && (
+                <div class="village-emblem" title={v.emblem.title || v.name} aria-label={v.emblem.title || v.name}>
+                  <Fragment set:html={v.emblem.svg} />
+                </div>
+              )}
+            </div>
+            {v.intro && <p class="small">{v.intro}</p>}
+            <p class="small muted village-foot">
+              {v.events.length} {plEvent(v.events.length)}
+              {range ? ` · ${range}` : ''}
+              {` · ${v.people.length} ${plAnc(v.people.length)}`}
+            </p>
+          </a>
+        );
+      })}
+    </div>
+  )}
+  <p class="village-filter-empty muted" hidden>No villages are documented for this line yet.</p>
+  {list.length > 0 && <p class="small muted">Only events verified directly in historical sources appear on the website.</p>}
+</Base>
+
+<script>
+  const applyLine = (line: string) => {
+    let n = 0;
+    document.querySelectorAll<HTMLElement>('.village-card[data-lines]').forEach((card) => {
+      const cardLines = (card.dataset.lines ?? '').split(',').filter(Boolean);
+      const show = !line || cardLines.includes(line);
+      card.hidden = !show;
+      if (show) n++;
+    });
+    document.querySelectorAll<HTMLAnchorElement>('.line-filter a').forEach((a) => {
+      if ((a.dataset.line ?? '') === line) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
+    });
+    const empty = document.querySelector<HTMLElement>('.village-filter-empty');
+    if (empty) empty.hidden = n > 0 || document.querySelectorAll('.village-card').length === 0;
+  };
+  const fromUrl = () => {
+    const line = new URLSearchParams(location.search).get('line') ?? '';
+    return document.querySelector(`.line-filter a[data-line="${CSS.escape(line)}"]`) ? line : '';
+  };
+  applyLine(fromUrl());
+  document.querySelector('.line-filter')?.addEventListener('click', (e) => {
+    const a = (e.target as Element).closest<HTMLAnchorElement>('a[data-line]');
+    if (!a || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    e.preventDefault();
+    history.pushState(null, '', a.href);
+    applyLine(a.dataset.line ?? '');
+  });
+  addEventListener('popstate', () => applyLine(fromUrl()));
+</script>

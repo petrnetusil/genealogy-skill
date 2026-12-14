@@ -1,0 +1,24 @@
+---
+// Ancestor signatures page: handwritten signatures and illiterate crosses from parish and civil records.
+import Base from '../layouts/Base.astro';
+import Signature from '../components/Signature.astro';
+import site from '../data/site.json';
+
+const signatures = site.signatures ?? [];
+const handCount = signatures.filter((s) => s.kind !== 'crosses').length;
+const crossesCount = signatures.length - handCount;
+---
+<Base title="Ancestor signatures" description="Handwritten signatures and illiterate crosses of ancestors in parish registers">
+  <h1>Ancestor signatures</h1>
+  <p class="lead">In the 19th century, the father of a minor bride or groom often had to confirm consent to the marriage in the register in his own hand.
+    Thanks to that, we can still see how our ancestors wrote – some neatly, others laboriously letter by letter, while those who could not write drew three crosses
+    and the priest added their name beside them.</p>
+  {signatures.length > 0 ? (
+    <>
+      <p class="small">Handwritten signatures: {handCount}, crosses: {crossesCount}. Click to open the crop in full size; each includes a link to the full record.</p>
+      <div class="signatures">{signatures.map((s) => <Signature s={s} />)}</div>
+    </>
+  ) : (
+    <p class="muted">No ancestor signatures have been added yet.</p>
+  )}
+</Base>

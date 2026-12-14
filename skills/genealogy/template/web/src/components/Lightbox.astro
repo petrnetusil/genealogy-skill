@@ -1,0 +1,498 @@
+---
+// Interactive viewer for register scans, maps, signatures, and family photographs
+// (zoom, pan, swipe gallery respecting line filters, side-by-side transcript, red highlight boxes, Back-button close).
+---
+<dialog id="genealogy-lb" class="lb" aria-label="Image viewer" tabindex="-1">
+  <div class="lb-bar">
+    <div class="lb-heading">
+      <strong class="lb-title"></strong>
+      <span class="lb-count" hidden></span>
+    </div>
+    <div class="lb-controls">
+      <button type="button" data-lb-act="out" aria-label="Zoom out (−)" title="Zoom out (−)">−</button>
+      <button type="button" data-lb-act="fit" class="lb-zoom" title="Fit to window (0)">100%</button>
+      <button type="button" data-lb-act="in" aria-label="Zoom in (+)" title="Zoom in (+)">+</button>
+      <button type="button" data-lb-act="one" title="Actual size 1:1">1:1</button>
+      <button type="button" data-lb-act="tr" hidden aria-expanded="false">Transcript</button>
+      <a class="lb-raw lb-btn-link" href="#" target="_blank" rel="noopener">New tab ↗</a>
+      <a class="lb-portal lb-btn-link" href="#" target="_blank" rel="noopener" hidden></a>
+    </div>
+    <button type="button" data-lb-act="close" class="lb-close" aria-label="Close (Esc)" title="Close (Esc)">✕</button>
+  </div>
+  <div class="lb-body">
+    <div class="lb-stage">
+      <div class="lb-canvas">
+        <img alt="" draggable="false" />
+        <div class="lb-boxes"></div>
+      </div>
+      <button type="button" class="lb-nav prev" data-lb-act="prev" aria-label="Previous image" hidden>‹</button>
+      <button type="button" class="lb-nav next" data-lb-act="next" aria-label="Next image" hidden>›</button>
+    </div>
+    <aside class="lb-side" hidden>
+      <p class="lb-meta small muted"></p>
+      <div class="lb-tr-translation-wrap">
+        <h4>Translation</h4>
+        <p class="tr-translation lb-tr-translation"></p>
+      </div>
+      <div class="lb-tr-orig-wrap">
+        <h4>Transcription of the original</h4>
+        <p class="tr-orig lb-tr-orig"></p>
+      </div>
+      <p class="lb-detail-wrap small"><a class="lb-detail" href="#">Record page →</a></p>
+    </aside>
+  </div>
+  <div class="lb-cap" hidden></div>
+</dialog>
+
+<script>
+  const dlg = document.getElementById('genealogy-lb') as HTMLDialogElement | null;
+  if (dlg) {
+    const titleEl = dlg.querySelector<HTMLElement>('.lb-title')!;
+    const countEl = dlg.querySelector<HTMLElement>('.lb-count')!;
+    const outBtn = dlg.querySelector<HTMLButtonElement>('[data-lb-act="out"]')!;
+    const zoomBtn = dlg.querySelector<HTMLButtonElement>('[data-lb-act="fit"]')!;
+    const trBtn = dlg.querySelector<HTMLButtonElement>('[data-lb-act="tr"]')!;
+    const rawLink = dlg.querySelector<HTMLAnchorElement>('.lb-raw')!;
+    const portalLink = dlg.querySelector<HTMLAnchorElement>('.lb-portal')!;
+    const stage = dlg.querySelector<HTMLElement>('.lb-stage')!;
+    const canvas = dlg.querySelector<HTMLElement>('.lb-canvas')!;
+    const img = canvas.querySelector<HTMLImageElement>('img')!;
+    const boxesEl = canvas.querySelector<HTMLElement>('.lb-boxes')!;
+    const prevBtn = dlg.querySelector<HTMLButtonElement>('.lb-nav.prev')!;
+    const nextBtn = dlg.querySelector<HTMLButtonElement>('.lb-nav.next')!;
+    const side = dlg.querySelector<HTMLElement>('.lb-side')!;
+    const metaEl = side.querySelector<HTMLElement>('.lb-meta')!;
+    const trWrap = side.querySelector<HTMLElement>('.lb-tr-translation-wrap')!;
+    const trEl = side.querySelector<HTMLElement>('.lb-tr-translation')!;
+    const origWrap = side.querySelector<HTMLElement>('.lb-tr-orig-wrap')!;
+    const origEl = side.querySelector<HTMLElement>('.lb-tr-orig')!;
+    const detailWrap = side.querySelector<HTMLElement>('.lb-detail-wrap')!;
+    const detailLink = side.querySelector<HTMLAnchorElement>('.lb-detail')!;
+    const capEl = dlg.querySelector<HTMLElement>('.lb-cap')!;
+
+    type Item = {
+      el: HTMLAnchorElement;
+      src: string;
+      preview: string;
+      title: string;
+      meta: string;
+      boxes: number[][];
+      detail: string;
+      portal: string;
+      portalName: string;
+      orig: string;
+      translation: string;
+      captionHtml: string;
+    };
+
+    let items: Item[] = [];
+    let idx = 0;
+    let token = 0;
+    let natW = 0;
+    let natH = 0;
+    let fitScale = 1;
+    let scale = 1;
+    let tx = 0;
+    let ty = 0;
+    let atFit = true;
+    let triggerEl: HTMLElement | null = null;
+    let inHistory = false;
+    let fromPopstate = false;
+    let pendingBack = 0;
+
+    const isDesktop = () => window.innerWidth >= 960;
+    const renderTransform = () => {
+      canvas.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`;
+      zoomBtn.textContent = `${Math.round((scale / (fitScale || 1)) * 100)}%`;
+      outBtn.disabled = scale <= fitScale * 1.01;
+    };
+    const computeFit = () => {
+      if (!natW || !natH) return 1;
+      const r = stage.getBoundingClientRect();
+      if (!r.width || !r.height) return 1;
+      const wRatio = window.innerWidth < 760 ? 1 : 0.94;
+      const hRatio = window.innerWidth < 760 ? 0.96 : 0.94;
+      return Math.min((r.width * wRatio) / natW, (r.height * hRatio) / natH, 1.5);
+    };
+    const clampPan = () => {
+      if (!natW || !natH) return;
+      const r = stage.getBoundingClientRect();
+      const w = natW * scale;
+      const h = natH * scale;
+      tx = w <= r.width ? (r.width - w) / 2 : Math.min(0, Math.max(r.width - w, tx));
+      ty = h <= r.height ? (r.height - h) / 2 : Math.min(0, Math.max(r.height - h, ty));
+    };
+    const fit = () => {
+      if (!natW || !natH) return;
+      const r = stage.getBoundingClientRect();
+      fitScale = computeFit();
+      scale = fitScale;
+      tx = (r.width - natW * scale) / 2;
+      ty = (r.height - natH * scale) / 2;
+      atFit = true;
+      renderTransform();
+    };
+    const zoomTo = (nextScale: number, cx?: number, cy?: number) => {
+      if (!natW || !natH) return;
+      const r = stage.getBoundingClientRect();
+      const maxS = Math.max(4, fitScale * 6);
+      const clamped = Math.max(fitScale, Math.min(maxS, nextScale));
+      if (clamped <= fitScale * 1.01) {
+        fit();
+        return;
+      }
+      const sx = cx != null ? cx - r.left : r.width / 2;
+      const sy = cy != null ? cy - r.top : r.height / 2;
+      const ix = (sx - tx) / scale;
+      const iy = (sy - ty) / scale;
+      scale = clamped;
+      tx = sx - ix * scale;
+      ty = sy - iy * scale;
+      clampPan();
+      atFit = false;
+      renderTransform();
+    };
+
+    const parseItem = (el: HTMLAnchorElement): Item => {
+      const ds = el.dataset;
+      const preview = ds.lbPreview || el.querySelector('img')?.getAttribute('src') || el.getAttribute('href') || '';
+      const src = ds.lbSrc || el.getAttribute('href') || preview;
+      const title = ds.lbTitle || el.querySelector('img')?.getAttribute('alt') || 'Image';
+      let boxes: number[][] = [];
+      if (ds.lbBoxes) {
+        try { boxes = JSON.parse(ds.lbBoxes); } catch { boxes = []; }
+      }
+      const scope = el.closest('.rec') || (ds.lb === 'record' ? el.closest('main') : null);
+      const tr = ds.lb === 'record' ? scope?.querySelector('.transcript') : null;
+      const orig = tr?.querySelector('.tr-orig')?.textContent?.trim() || '';
+      const translation = tr?.querySelector('.tr-translation')?.textContent?.trim() || '';
+      const figcap = el.closest('figure')?.querySelector('figcaption');
+      return {
+        el,
+        src,
+        preview,
+        title,
+        meta: ds.lbMeta || '',
+        boxes,
+        detail: ds.lbDetail || '',
+        portal: ds.lbPortal || '',
+        portalName: ds.lbPortalName || '',
+        orig,
+        translation,
+        captionHtml: figcap ? figcap.innerHTML : '',
+      };
+    };
+
+    const collectGroup = (el: HTMLAnchorElement): HTMLAnchorElement[] => {
+      const docsScope = el.closest('.docs');
+      if (docsScope) {
+        // Respect active line filter on /documents/ – do not swipe through hidden figures.
+        const pageDocs = [...document.querySelectorAll<HTMLAnchorElement>('.docs figure > a[href^="/img/"], .docs figure > a[data-lb], .docs figure .pair-imgs a[data-lb]')]
+          .filter((a) => !a.closest('figure')?.hidden);
+        return pageDocs.length ? pageDocs : [el];
+      }
+      const sigScope = el.closest('.signatures');
+      if (sigScope) {
+        const sigLinks = [...sigScope.querySelectorAll<HTMLAnchorElement>('figure > a[data-lb]')]
+          .filter((a) => !a.closest('figure')?.hidden);
+        return sigLinks.length ? sigLinks : [el];
+      }
+      const recsScope = el.closest('.recs');
+      if (recsScope) {
+        const recLinks = [...recsScope.querySelectorAll<HTMLAnchorElement>('a.scan[data-lb]')];
+        return recLinks.length ? recLinks : [el];
+      }
+      return [el];
+    };
+
+    const setSideOpen = (open: boolean) => {
+      side.hidden = !open;
+      trBtn.setAttribute('aria-expanded', String(open));
+      trBtn.classList.toggle('active', open);
+      requestAnimationFrame(() => { if (atFit) fit(); });
+    };
+
+    const showItem = (nextIdx: number) => {
+      idx = ((nextIdx % items.length) + items.length) % items.length;
+      const item = items[idx];
+      const myToken = ++token;
+      titleEl.textContent = item.title;
+      rawLink.href = item.src;
+      if (item.portal) {
+        portalLink.href = item.portal;
+        portalLink.textContent = item.portalName ? `${item.portalName} ↗` : 'Archive portal ↗';
+        portalLink.hidden = false;
+      } else {
+        portalLink.hidden = true;
+      }
+      if (items.length > 1) {
+        countEl.textContent = `${idx + 1} / ${items.length}`;
+        countEl.hidden = false;
+        prevBtn.hidden = false;
+        nextBtn.hidden = false;
+      } else {
+        countEl.hidden = true;
+        prevBtn.hidden = true;
+        nextBtn.hidden = true;
+      }
+
+      boxesEl.replaceChildren();
+      item.boxes.forEach(([x0, y0, x1, y1]) => {
+        const b = document.createElement('span');
+        b.className = 'hl';
+        b.style.left = `${x0 * 100}%`;
+        b.style.top = `${y0 * 100}%`;
+        b.style.width = `${(x1 - x0) * 100}%`;
+        b.style.height = `${(y1 - y0) * 100}%`;
+        boxesEl.appendChild(b);
+      });
+
+      const hasTranscript = Boolean(item.orig || item.translation);
+      metaEl.textContent = item.meta;
+      metaEl.hidden = !item.meta;
+      trEl.textContent = item.translation;
+      trWrap.hidden = !item.translation;
+      origEl.textContent = item.orig;
+      origWrap.hidden = !item.orig;
+      if (item.detail) {
+        detailLink.href = item.detail;
+        detailWrap.hidden = false;
+      } else {
+        detailWrap.hidden = true;
+      }
+      trBtn.hidden = !hasTranscript;
+      setSideOpen(hasTranscript && isDesktop());
+
+      if (!hasTranscript && item.captionHtml) {
+        capEl.innerHTML = item.captionHtml;
+        capEl.hidden = false;
+      } else {
+        capEl.replaceChildren();
+        capEl.hidden = true;
+      }
+
+      natW = 0;
+      natH = 0;
+      const firstSrc = item.preview || item.src;
+      const applySize = (w: number, h: number) => {
+        const prevW = natW;
+        natW = w;
+        natH = h;
+        canvas.style.width = `${natW}px`;
+        canvas.style.height = `${natH}px`;
+        if (!prevW || atFit) {
+          fit();
+        } else {
+          const k = prevW / natW;
+          fitScale *= k;
+          scale *= k;
+          renderTransform();
+        }
+      };
+
+      img.onload = () => {
+        if (token !== myToken) return;
+        applySize(img.naturalWidth, img.naturalHeight);
+        if (item.src && firstSrc !== item.src) {
+          const hi = new Image();
+          hi.onload = () => {
+            if (token !== myToken) return;
+            const prevW = natW;
+            const oldScale = scale;
+            const oldFit = fitScale;
+            const wasAtFit = atFit;
+            img.onload = null;
+            img.src = item.src;
+            natW = hi.naturalWidth;
+            natH = hi.naturalHeight;
+            canvas.style.width = `${natW}px`;
+            canvas.style.height = `${natH}px`;
+            if (wasAtFit || !prevW) {
+              fit();
+            } else {
+              const k = prevW / natW;
+              fitScale = oldFit * k;
+              scale = oldScale * k;
+              atFit = false;
+              renderTransform();
+            }
+          };
+          hi.src = item.src;
+        }
+      };
+      img.src = firstSrc;
+      if (img.complete && img.naturalWidth) img.onload?.(new Event('load'));
+    };
+
+    document.addEventListener('click', (e) => {
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = (e.target as Element)?.closest?.('a[data-lb], .docs figure > a[href^="/img/"]') as HTMLAnchorElement | null;
+      if (!a) return;
+      e.preventDefault();
+      const group = collectGroup(a);
+      items = group.map(parseItem);
+      const start = Math.max(0, group.indexOf(a));
+      if (!dlg.open) {
+        triggerEl = a;
+        dlg.showModal();
+        dlg.focus({ preventScroll: true });
+        history.pushState({ genealogyLb: true }, '');
+        inHistory = true;
+      }
+      showItem(start);
+    });
+
+    dlg.addEventListener('close', () => {
+      if (inHistory && !fromPopstate) {
+        inHistory = false;
+        pendingBack++;
+        history.back();
+      }
+      inHistory = false;
+      fromPopstate = false;
+      triggerEl?.focus({ preventScroll: true });
+      triggerEl = null;
+    });
+
+    window.addEventListener('popstate', () => {
+      if (pendingBack > 0) {
+        pendingBack--;
+        return;
+      }
+      if (dlg.open) {
+        fromPopstate = true;
+        inHistory = false;
+        dlg.close();
+      }
+    });
+
+    dlg.addEventListener('click', (e) => {
+      if (e.target === dlg) { dlg.close(); return; }
+      const btn = (e.target as Element)?.closest?.('[data-lb-act]') as HTMLElement | null;
+      if (!btn) return;
+      const act = btn.dataset.lbAct;
+      if (act === 'close') dlg.close();
+      else if (act === 'in') zoomTo(scale * 1.35);
+      else if (act === 'out') { if (scale > fitScale * 1.01) zoomTo(scale / 1.35); }
+      else if (act === 'fit') fit();
+      else if (act === 'one') {
+        if (!natW) return;
+        const r = stage.getBoundingClientRect();
+        scale = Math.max(1, fitScale);
+        tx = (r.width - natW * scale) / 2;
+        ty = (r.height - natH * scale) / 2;
+        clampPan();
+        atFit = scale <= fitScale * 1.01;
+        renderTransform();
+      } else if (act === 'tr') setSideOpen(side.hidden);
+      else if (act === 'prev') showItem(idx - 1);
+      else if (act === 'next') showItem(idx + 1);
+    });
+
+    capEl.addEventListener('click', (e) => {
+      if ((e.target as Element)?.closest?.('a')) {
+        inHistory = false;
+        dlg.close();
+      }
+    });
+
+    stage.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      let d = e.deltaY;
+      if (e.deltaMode === 1) d *= 33; else if (e.deltaMode === 2) d *= 300;
+      d = Math.max(-120, Math.min(120, d));
+      zoomTo(scale * Math.exp(-d * (e.ctrlKey ? 0.01 : 0.0025)), e.clientX, e.clientY);
+    }, { passive: false });
+
+    stage.addEventListener('dblclick', (e) => {
+      if ((e.target as Element)?.closest?.('.lb-nav')) return;
+      if (scale > fitScale * 1.15) fit();
+      else zoomTo(Math.max(1, fitScale * 2.4), e.clientX, e.clientY);
+    });
+
+    const pts = new Map<number, { x: number; y: number }>();
+    let pinch = 0;
+    let startX = 0;
+    let startY = 0;
+    let startTime = 0;
+    let swipeMode = false;
+    let fitTx0 = 0;
+    let fitTy0 = 0;
+    stage.addEventListener('pointerdown', (e) => {
+      if ((e.target as Element)?.closest?.('.lb-nav')) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (pts.size === 0) {
+        startX = e.clientX;
+        startY = e.clientY;
+        startTime = performance.now();
+        swipeMode = scale <= fitScale * 1.02;
+        fitTx0 = tx;
+        fitTy0 = ty;
+      } else {
+        swipeMode = false;
+      }
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      stage.classList.add('dragging');
+      try { stage.setPointerCapture(e.pointerId); } catch {}
+    });
+    stage.addEventListener('pointermove', (e) => {
+      const prev = pts.get(e.pointerId);
+      if (!prev) return;
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pts.size === 2) {
+        swipeMode = false;
+        const [p1, p2] = [...pts.values()];
+        const d = Math.hypot(p1.x - p2.x, p1.y - p2.y);
+        if (pinch) zoomTo(scale * (d / pinch), (p1.x + p2.x) / 2, (p1.y + p2.y) / 2);
+        pinch = d;
+        return;
+      }
+      if (swipeMode) {
+        if (items.length > 1) {
+          tx = fitTx0 + (e.clientX - startX);
+          ty = fitTy0;
+          renderTransform();
+        }
+        return;
+      }
+      tx += e.clientX - prev.x;
+      ty += e.clientY - prev.y;
+      clampPan();
+      atFit = false;
+      renderTransform();
+    });
+    const endPtr = (e: PointerEvent) => {
+      const wasLast = pts.has(e.pointerId) && pts.size === 1;
+      pts.delete(e.pointerId);
+      if (pts.size < 2) pinch = 0;
+      if (!pts.size) stage.classList.remove('dragging');
+      if (wasLast && swipeMode) {
+        swipeMode = false;
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+        const dt = performance.now() - startTime;
+        const isSwipe = items.length > 1 && Math.abs(dx) > Math.abs(dy) * 1.15 && (Math.abs(dx) >= 50 || (Math.abs(dx) >= 28 && dt < 260));
+        if (isSwipe) {
+          showItem(dx < 0 ? idx + 1 : idx - 1);
+        } else {
+          fit();
+        }
+      }
+    };
+    stage.addEventListener('pointerup', endPtr);
+    stage.addEventListener('pointercancel', endPtr);
+
+    document.addEventListener('keydown', (e) => {
+      if (!dlg.open) return;
+      if (e.key === 'ArrowLeft' && items.length > 1) { e.preventDefault(); showItem(idx - 1); }
+      else if (e.key === 'ArrowRight' && items.length > 1) { e.preventDefault(); showItem(idx + 1); }
+      else if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomTo(scale * 1.35); }
+      else if (e.key === '-') { e.preventDefault(); zoomTo(scale / 1.35); }
+      else if (e.key === '0') { e.preventDefault(); fit(); }
+    });
+
+    new ResizeObserver(() => {
+      if (dlg.open && atFit) fit();
+    }).observe(stage);
+  }
+</script>

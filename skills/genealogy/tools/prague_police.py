@@ -16,13 +16,21 @@ Permalink to a card:
   https://digi.nacr.cz/prihlasky2/index.php?action=link&ref=czarch:CZ-100000010:874&karton=<K>&folium=<F>
 Covers Prague I–VIII. Smíchov, Vinohrady, Žižkov, Karlín etc. were separate towns until 1922 – no registrations there.
 """
-import html, re, sys, time, unicodedata, urllib.parse, urllib.request
-if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):   # help instead of a crash
-    sys.exit(__doc__.strip())
-import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import polite  # noqa: E402 – brake against being blocked by the archive (shared request limit, tools/polite.py)
+import html
+import os
+import re
+import sys
+import time
+import unicodedata
+import urllib.parse
+import urllib.request
+
 for _s in (sys.stdout, sys.stderr):   # UTF-8 output on Windows too without -X utf8 (cp1250 cannot print e.g. "→")
     if hasattr(_s, "reconfigure"):
         _s.reconfigure(encoding="utf-8", errors="replace")
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import polite  # noqa: E402 – brake against being blocked by the archive (shared request limit, tools/polite.py)
 
 BASE = "https://digi.nacr.cz/prihlasky2/"
 _op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
@@ -47,10 +55,13 @@ def bare(s):
 
 def check_card(h, number, surname, given, start, end, row):
     """When throttling, the portal can return a card from another search: check the number and the searched person."""
-    people = [html.unescape(re.sub(r"<[^>]+>", "", x)).strip() for x in re.findall(r"<div>(.*?)</div>",
-              (re.search(r'<div class="seznam_lidi">(.*?</div>)</div>', h, re.S) or re.search("()", "")).group(1))]
-    person = re.search(r'<div class="seznam_lidi">.*?<strong>(.*?)</strong>', h, re.S)
-    person = html.unescape(re.sub(r"<[^>]+>", "", person.group(1))).strip() if person else ""
+    block = re.search(r'<div class="seznam_lidi">(.*?</div>)</div>', h, re.S)
+    people = [
+        html.unescape(re.sub(r"<[^>]+>", "", x)).strip()
+        for x in re.findall(r"<div>(.*?)</div>", block.group(1) if block else "")
+    ]
+    person_m = re.search(r'<div class="seznam_lidi">.*?<strong>(.*?)</strong>', h, re.S)
+    person = html.unescape(re.sub(r"<[^>]+>", "", person_m.group(1))).strip() if person_m else ""
     c = re.search(r"záznam č\.\s*(\d+)", h)   # Czech page text: "record no."
     errors = []
     if not c or c.group(1) != str(number):
@@ -77,7 +88,7 @@ def check_card(h, number, surname, given, start, end, row):
 
 def card(session, number, out, checks):
     h = get(f"{BASE}?session={session}&action=image&record={number}")
-    m = re.search(r'src="images/((\d+)-(\d+)\.jpg)"', h)
+    m = re.search(r'src="images/((\d+)-(\d+)\.jpg)"', h, re.I)   # also uppercase .JPG
     if not m:
         sys.exit(f"card no. {number} not found (is the number from this search?)")
     people = check_card(h, number, *checks)
@@ -92,6 +103,9 @@ def card(session, number, out, checks):
         sys.exit("the server does not answer")
     if not data.startswith(b"\xff\xd8"):   # when throttling: an error page instead of the image
         sys.exit("the portal did not return the card image (throttling?) – try again later, nothing was saved")
+    parent = os.path.dirname(os.path.abspath(out))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
     with open(out, "wb") as f:
         f.write(data)
     k, fo = int(m.group(2)), int(m.group(3))
@@ -103,10 +117,13 @@ def card(session, number, out, checks):
 RX = re.compile(r'record=(\d+)">([^<]*)</a></td>\s*<td class="table_jmeno">([^<]*)</td>\s*<td class="table_rok">([^<]*)<')
 
 
-def main():
-    if len(sys.argv) < 2:
-        sys.exit(__doc__)
-    args = sys.argv[1:]
+def main(argv=None):
+    args = sys.argv[1:] if argv is None else argv
+    if not args or args[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        if not args:
+            sys.exit(2)
+        return
     wanted = None
     if args[0] == "card":
         if len(args) < 4 or not args[1].isdigit():

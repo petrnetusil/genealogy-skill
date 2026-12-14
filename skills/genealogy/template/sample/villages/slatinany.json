@@ -1,0 +1,56 @@
+{
+ "village": "Slatiňany",
+ "place": "Slatiňany",
+ "re": "Slatiň",
+ "intro": "A village and later town south of Chrudim along the Chrudimka river. In this sample tree it is the home of the Kučera millers at watermill no. 5 and the Vávra tailors and masons at house no. 80.",
+ "emblem": {
+  "title": "Watermill gable and millwheel on the Chrudimka in Slatiňany",
+  "svg": "<svg viewBox=\"0 0 120 120\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.1\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M24 52 L52 28 L80 52 Z M22 52 H82\"/><path d=\"M28 52 V88 M76 52 V88\"/><path d=\"M46 88 V70 A6 6 0 0 1 58 70 V88 M35 61 H41 V69 H35 Z M63 61 H69 V69 H63 Z\"/><circle cx=\"92\" cy=\"74\" r=\"14\"/><circle cx=\"92\" cy=\"74\" r=\"4\"/><path d=\"M92 60 V88 M78 74 H106 M82 64 L102 84 M102 64 L82 84\"/><path d=\"M12 94 Q28 90 44 94 T76 94 T108 94\"/><path d=\"M20 102 Q45 98 70 102 T102 102\"/></svg>"
+ },
+ "events": [
+  {
+   "from": 1294,
+   "to": 1294,
+   "title": "First written mention",
+   "text": "Slatiňany appears in late-13th-century charters as a settlement along the Chrudimka river south of Chrudim.",
+   "w": 2,
+   "status": "verified",
+   "sources": [
+    "Historical Lexicon of Municipalities of the Czech Republic"
+   ]
+  },
+  {
+   "from": 1773,
+   "to": 1773,
+   "title": "Manorial watermill on the Chrudimka",
+   "text": "Hereditary millers of the Kučera line are documented at watermill no. 5 beneath the Slatiňany weir (sample chronicle note).",
+   "w": 2,
+   "status": "verified",
+   "sources": [
+    "Sample estate land register of Slatiňany"
+   ]
+  },
+  {
+   "from": 1848,
+   "to": 1848,
+   "title": "Abolition of serfdom and patrimonial obligations",
+   "text": "Following the 1848 reforms, hereditary farmers, cottagers, and millers on the Slatiňany estate became full proprietors of their holdings.",
+   "w": 3,
+   "status": "verified",
+   "sources": [
+    "Bohemian provincial law collection (1848)"
+   ]
+  },
+  {
+   "from": 1871,
+   "to": 1871,
+   "title": "Opening of the railway station",
+   "text": "The Pardubice–Havlíčkův Brod railway opened a stop at Slatiňany, bringing freight and passenger connections with Chrudim.",
+   "w": 3,
+   "status": "verified",
+   "sources": [
+    "Regional railway chronicle, Chrudim–Slatiňany section (1871)"
+   ]
+  }
+ ]
+}

@@ -1,26 +1,142 @@
 ---
 import Base from '../layouts/Base.astro';
-import { issues, config } from '../lib/data.js';
+import { issues, config, lines } from '../lib/data.js';
+import { callout, questionSides, hasFamilyQuestions, questionsForLine } from '../lib/openQuestions.js';
 import { Content as OfflineSources } from '../generated/offline_sources.md';
-// ISSUES answers start with "Resolved:" (hidden here), "Hypothesis:" or "Open:".
-const shown = issues.filter((i) => !/^Resolved\b/i.test(i.text));
+
+const lineList = Object.values(lines);
+const multipleSides = questionSides.length > 1;
+const linesWithQuestions = lineList.filter((l) => questionsForLine(l.slug) > 0);
+
+// Legacy ISSUES fallback (when data/family_questions.json is absent or empty):
+// answers start with "Resolved:" (hidden here), "Hypothesis:" or "Open:".
+const shownIssues = issues.filter((i) => !/^Resolved\b/i.test(i.text));
 const chip = (t) => (/^Resolved\b/i.test(t) ? 'st-doc' : /^Hypothesis\b/i.test(t) ? 'st-prob' : 'st-unk');
 const label = (t) => (t.includes(':') ? t.split(':')[0] : '');
 const rest = (t) => (t.includes(':') ? t.slice(t.indexOf(':') + 1) : t);
 ---
 <Base title="Open questions">
   <h1>What we are still looking for</h1>
-  <p class="lead">Open questions and hypotheses. If you know about any of this from family memory or documents, please get in touch{config.contact?.email ? <> at <a href={`mailto:${config.contact.email}`}>{config.contact.email}</a></> : ' with the author of the family tree'}.</p>
-  <h2>Open questions</h2>
-  <div class="grid2">
-    {shown.map((i) => (
-      <div class="card">
-        <h3>{i.title}</h3>
-        <p class="small">{label(i.text) && <span class={`chip ${chip(i.text)}`}>{label(i.text)}</span>} {rest(i.text)}</p>
-      </div>
-    ))}
-  </div>
-  <h2 id="offline">Offline only – what cannot be found online</h2>
-  <div class="prose small"><OfflineSources /></div>
-  <p><a href="/log/">Research log – all searches, including the unsuccessful ones →</a></p>
+
+  {hasFamilyQuestions ? (
+    <>
+      <p class="lead">Help us complete family stories, photos and memories where parish registers can no longer reach.</p>
+
+      <section class="card callout">
+        <h2>{callout.heading || 'Do you have an old photo, letter or memory at home?'}</h2>
+        {(callout.paragraphs ?? []).map((p) => <p>{p}</p>)}
+        <p class="callout-contact">
+          {config.contact?.email ? (
+            <>Get in touch anytime {config.contact.name ? `(${config.contact.name})` : ''} at <a href={`mailto:${config.contact.email}`}><strong>{config.contact.email}</strong></a> – a short message, a phone snapshot of a document, or a quick chat is all it takes.</>
+          ) : (
+            <>Get in touch anytime with the author of the family tree – a short message, a phone snapshot, or a family memory over coffee is all it takes.</>
+          )}
+        </p>
+      </section>
+
+      {linesWithQuestions.length > 1 && (
+        <nav class="line-filter" aria-label="Open questions by line">
+          <a class="chip" href="/open-questions/" data-line="" aria-current="page">All lines</a>
+          {linesWithQuestions.map((l) => (
+            <a class="chip" href={`/open-questions/?line=${l.slug}`} data-line={l.slug}>
+              <span class="dot" style={`background:${l.color}`}></span>{l.name} <span class="muted">{questionsForLine(l.slug)}</span>
+            </a>
+          ))}
+        </nav>
+      )}
+
+      {questionSides.map((side) => (
+        <section class="q-group" data-side={side.slug}>
+          <h2>{multipleSides ? `${side.name} – questions that would help most` : 'Questions that would help most right now'}</h2>
+          <div class="q-list">
+            {side.questions.map((q, idx) => (
+              <article class="card q-card" data-lines={q.lines.join(' ')}>
+                <h3><span class="q-num">{idx + 1}.</span> {q.title}</h3>
+                <p>{q.text}</p>
+                {q.lines.length > 0 && (
+                  <p class="q-lines small muted">
+                    {q.lines.map((r) => lines[r]).filter(Boolean).map((l) => (
+                      <span><span class="dot" style={`background:${l.color}`}></span> {l.name}</span>
+                    ))}
+                  </p>
+                )}
+              </article>
+            ))}
+          </div>
+        </section>
+      ))}
+
+      <p class="line-filter-empty muted" hidden>There are no open questions listed for this line right now – but every photo or memory helps.</p>
+      <p class="small muted q-log"><a href="/log/">For those interested in archive research: detailed research log →</a></p>
+    </>
+  ) : (
+    <>
+      <p class="lead">Open questions and hypotheses. If you know about any of this from family memory or documents, please get in touch{config.contact?.email ? <> at <a href={`mailto:${config.contact.email}`}>{config.contact.email}</a></> : ' with the author of the family tree'}.</p>
+      <h2>Open questions</h2>
+      {shownIssues.length > 0 ? (
+        <div class="grid2">
+          {shownIssues.map((i) => (
+            <div class="card">
+              <h3>{i.title}</h3>
+              <p class="small">{label(i.text) && <span class={`chip ${chip(i.text)}`}>{label(i.text)}</span>} {rest(i.text)}</p>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p class="muted">No open questions are currently listed.</p>
+      )}
+      <h2 id="offline">Offline only – what cannot be found online</h2>
+      <div class="prose small"><OfflineSources /></div>
+      <p><a href="/log/">Research log – all searches, including the unsuccessful ones →</a></p>
+    </>
+  )}
 </Base>
+
+<script>
+  const nav = document.querySelector<HTMLElement>('.line-filter');
+  if (nav) {
+    const cards = [...document.querySelectorAll<HTMLElement>('.q-card[data-lines]')];
+    const apply = (line: string) => {
+      const has = (ls: string[]) => !line || ls.includes(line);
+      let n = 0;
+      for (const c of cards) {
+        const show = has((c.dataset.lines ?? '').split(' ').filter(Boolean));
+        c.hidden = !show;
+        if (show) n++;
+      }
+      document.querySelectorAll<HTMLElement>('.q-group').forEach((g) => {
+        g.hidden = !g.querySelector('.q-card:not([hidden])');
+      });
+      nav.querySelectorAll<HTMLAnchorElement>('a[data-line]').forEach((a) => {
+        if ((a.dataset.line ?? '') === line) a.setAttribute('aria-current', 'page');
+        else a.removeAttribute('aria-current');
+      });
+      const empty = document.querySelector<HTMLElement>('.line-filter-empty');
+      if (empty) empty.hidden = n > 0;
+    };
+    const fromUrl = () => {
+      const r = new URLSearchParams(location.search).get('line') ?? '';
+      return nav.querySelector(`a[data-line="${CSS.escape(r)}"]`) ? r : '';
+    };
+    nav.addEventListener('click', (e) => {
+      const a = (e.target as Element).closest<HTMLAnchorElement>('a[data-line]');
+      if (!a || e.metaKey || e.ctrlKey || e.shiftKey) return;
+      e.preventDefault();
+      history.pushState(null, '', a.href);
+      apply(a.dataset.line ?? '');
+    });
+    addEventListener('popstate', () => apply(fromUrl()));
+    apply(fromUrl());
+  }
+</script>
+
+<style>
+  .callout { border-left: 4px solid var(--accent); background: #FAF6EE; margin-bottom: 1.5rem; }
+  .callout h2 { margin-top: 0; }
+  .callout-contact { margin-bottom: 0; }
+  .q-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; margin-bottom: 1.4rem; }
+  .q-card h3 { margin-top: 0; font-size: 1.05rem; }
+  .q-num { color: var(--accent); font-weight: 700; margin-right: 0.25rem; }
+  .q-lines { display: flex; flex-wrap: wrap; gap: 0.2rem 0.8rem; margin: 0.6rem 0 0; }
+  .q-log { margin-top: 1.6rem; }
+</style>

@@ -1,10 +1,26 @@
 ---
 import Base from '../layouts/Base.astro';
 import FamilyMap from '../components/FamilyMap.astro';
+import { config } from '../lib/data.js';
+import { isCzechMap } from '../lib/cenia50.js';
+const czech = isCzechMap(config);
 ---
 <Base title="Family map" wider>
-  <h1>Where our ancestors lived</h1>
-  <p class="lead">Each dot is one place and one line – colour by line, size by number of ancestors. Click a dot for the names; lines can be switched off in the legend.</p>
-  <FamilyMap height="calc(100vh - 230px)" />
-  <p class="small muted">Place positions from OpenStreetMap (centre of today's municipality). A transparent dot with a dashed outline is only a hypothesis.</p>
+  <h1>Where our ancestors came from</h1>
+  <p class="lead">Every ancestor appears on the map once – in the place where they were born.</p>
+  <ul class="map-legend" aria-label="Map legend">
+    <li><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8" fill="#9A3412" stroke="#1C1917" stroke-width="0.5" /></svg> born here</li>
+    <li><svg viewBox="0 0 20 20" aria-hidden="true"><defs><pattern id="leg-hatch" patternUnits="userSpaceOnUse" width="5" height="5" patternTransform="rotate(45)"><rect width="5" height="5" fill="#9A3412" fill-opacity="0.32" /><rect width="1.2" height="5" fill="#9A3412" fill-opacity="0.45" /></pattern></defs><circle cx="10" cy="10" r="8" fill="url(#leg-hatch)" stroke="#1C1917" stroke-width="0.5" /></svg> birthplace uncertain or unknown – lived, married, or died here</li>
+  </ul>
+  <FamilyMap height="calc(100vh - 280px)" />
+  <p class="small muted">
+    Place positions from OpenStreetMap, satellite imagery © Esri{czech ? '; historical military surveys & 1952–54 aerial imagery © CENIA / Austrian State Archives / ÚAZK / GEODIS BRNO / MoD CR, modern orthophoto & cadastral map © ČÚZK' : ''}.
+    A translucent dot with a dashed outline marks an unproven hypothesis.
+  </p>
 </Base>
+
+<style>
+  .map-legend { display: flex; flex-wrap: wrap; gap: 0.4rem 1.4rem; list-style: none; padding: 0; margin: 0 0 0.8rem; font-size: 0.95rem; }
+  .map-legend li { display: flex; align-items: center; gap: 0.45rem; }
+  .map-legend svg { width: 1.15rem; height: 1.15rem; flex: none; }
+</style>

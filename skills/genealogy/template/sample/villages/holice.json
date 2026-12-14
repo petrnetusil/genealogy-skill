@@ -1,0 +1,67 @@
+{
+ "village": "Holice",
+ "place": "Holice",
+ "re": "Holic",
+ "intro": "A small market town on the former Pardubice estate in eastern Bohemia, known for its shoemakers and artisans. In this sample tree it is the home of the Novák blacksmiths (house no. 112) and the Král farmers (house no. 41).",
+ "emblem": {
+  "title": "Baroque Church of St. Martin and forge gable in Holice",
+  "svg": "<svg viewBox=\"0 0 120 120\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.1\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M60 12 V19 M57 15 H63 M60 19 C53 23 52 29 55 33 H65 C68 29 67 23 60 19 Z M54 33 V44 M66 33 V44\"/><path d=\"M42 46 Q60 36 78 46 M42 46 C34 46 34 58 26 60 M78 46 C86 46 86 58 94 60 M24 60 H96\"/><path d=\"M28 60 V98 M42 46 V98 M78 46 V98 M92 60 V98\"/><path d=\"M54 68 V58 A6 6 0 0 1 66 58 V68 Z M52 98 V81 A8 8 0 0 1 68 81 V98\"/><path d=\"M33 78 V71 A2.5 2.5 0 0 1 38 71 V78 Z M82 78 V71 A2.5 2.5 0 0 1 87 71 V78 Z\"/><path d=\"M14 98 H106\"/></svg>"
+ },
+ "events": [
+  {
+   "from": 1336,
+   "to": 1336,
+   "title": "First written mention",
+   "text": "Holice is first mentioned in surviving charters in 1336 as a village belonging to the nearby Chvojno estate.",
+   "w": 2,
+   "status": "verified",
+   "sources": [
+    "F. K. Rosůlek – J. Chmelík: Pardubicko, Holicko, Přeloučsko III (1903–1909), p. 199"
+   ]
+  },
+  {
+   "from": 1680,
+   "to": 1680,
+   "title": "Great fire and annual market privilege",
+   "text": "After repeated fires in 1679 and 1680 destroyed the town hall and municipal brewery, Holice was granted the privilege of holding three annual markets.",
+   "w": 2,
+   "status": "verified",
+   "sources": [
+    "F. K. Rosůlek – J. Chmelík: Pardubicko, Holicko, Přeloučsko III (1903–1909), p. 206"
+   ]
+  },
+  {
+   "from": 1736,
+   "to": 1739,
+   "title": "Baroque Church of St. Martin",
+   "text": "The parish church of St. Martin was rebuilt in Baroque style, serving Holice and neighbouring villages whose registers preserve the sample family records.",
+   "w": 2,
+   "status": "verified",
+   "sources": [
+    "F. K. Rosůlek – J. Chmelík: Pardubicko, Holicko, Přeloučsko III (1903–1909)"
+   ]
+  },
+  {
+   "from": 1855,
+   "to": 1855,
+   "title": "Cholera outbreak in the Pardubice district",
+   "text": "A cholera epidemic swept through the Pardubice region in 1855 and struck households in Holice.",
+   "w": 3,
+   "status": "verified",
+   "sources": [
+    "Sample town chronicle of Holice; parish burial register"
+   ]
+  },
+  {
+   "from": 1899,
+   "to": 1899,
+   "title": "Arrival of the railway",
+   "text": "The local railway line connected Holice with Chrudim and Moravany, linking local workshops, the sugar factory, and farms to the regional network.",
+   "w": 3,
+   "status": "verified",
+   "sources": [
+    "Regional railway chronicle of Holice (1899)"
+   ]
+  }
+ ]
+}

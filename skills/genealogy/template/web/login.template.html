@@ -43,25 +43,44 @@
     }
     document.getElementById('f').addEventListener('submit', function (e) {
       e.preventDefault();
-      var v = document.getElementById('a').value.normalize('NFD').replace(/[̀-ͯ]/g, '')
+      var v = document.getElementById('a').value.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
         .toLowerCase().replace(/[^a-z0-9]/g, '');
       if (!window.crypto || !crypto.subtle) {   // only over https (or localhost)
         document.getElementById('err').textContent = 'Signing in works only over a secure connection (https).';
         return;
       }
-      // Only a fingerprint of the answer (SHA-256) goes into the cookie, not the answer itself – the server has the same fingerprint.
+      // Only a fingerprint of the answer (SHA-256) is sent, not the answer itself.
+      // Cloudflare Worker accepts POST /login and issues a signed HttpOnly cookie;
+      // static hosts (Netlify, nginx, Apache) return 404/405 and fall back to the cookie check.
       crypto.subtle.digest('SHA-256', new TextEncoder().encode('genealogy:' + v)).then(function (buf) {
         var hash = Array.from(new Uint8Array(buf)).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
-        var secure = location.protocol === 'https:' ? '; Secure' : '';
-        document.cookie = 'genealogy=' + hash + '; Max-Age=31536000; Path=/; SameSite=Lax' + secure;
         // collapse leading slashes: "https://site//other.site" would otherwise redirect to "//other.site", a foreign site
         var path = location.pathname.replace(/^[\/\\]+/, '/');
         var back = /^\/login(\.html)?$/.test(path) ? '/' : path + location.search;   // Cloudflare serves /login
-        return fetch(back, { credentials: 'same-origin', cache: 'no-store' }).then(function (r) {
-          if (r.status === 401) {
-            document.getElementById('err').textContent = 'That is not it – please try again.';
-          } else {
+        return fetch('/login', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ hash: hash })
+        }).then(function (r) {
+          if (r.status === 204 || r.status === 200) {
             location.replace(back);
+          } else if (r.status === 404 || r.status === 405) {
+            var secure = location.protocol === 'https:' ? '; Secure' : '';
+            document.cookie = 'genealogy=' + hash + '; path=/; max-age=31536000; SameSite=Lax' + secure;
+            return fetch(back, { credentials: 'same-origin', cache: 'no-store' }).then(function (r2) {
+              if (r2.status === 401) {
+                document.getElementById('err').textContent = 'That is not it – please try again.';
+              } else {
+                location.replace(back);
+              }
+            });
+          } else if (r.status === 401) {
+            document.getElementById('err').textContent = 'That is not it – please try again.';
+          } else if (r.status === 429) {
+            document.getElementById('err').textContent = 'Too many attempts – please try again in a minute.';
+          } else {
+            document.getElementById('err').textContent = 'Sign-in failed – please try again.';
           }
         });
       });

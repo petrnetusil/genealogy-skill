@@ -1,1 +1,24 @@
-[]
+[
+ {
+  "img": "photo_novak_forge_1925",
+  "type": "photo",
+  "date": "c. 1925",
+  "caption": "Jan Novák and Josefa Pokorná outside the forge in Holice no. 112 (synthetic sample placeholder).",
+  "source": "Sample family album (fictional placeholder)",
+  "people": [
+   8,
+   9
+  ]
+ },
+ {
+  "img": "doc_kucera_certificate_1899",
+  "type": "certificate",
+  "date": "17 Mar 1899",
+  "caption": "Marriage certificate extract of miller Josef Kučera and Anna Vávrová in Seč (synthetic sample placeholder).",
+  "source": "Sample family archive (fictional placeholder)",
+  "people": [
+   26,
+   27
+  ]
+ }
+]

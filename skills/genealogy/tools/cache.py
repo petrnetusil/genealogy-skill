@@ -18,14 +18,18 @@ Usage (from the project root):
   cache.py status                     -> how much space it takes and how many archive downloads it saved
                                          (details in polite.py status)
   cache.py save <file.json> [output.jpg] [--preview preview.jpg]
-                                      -> store an image from the eBadatelna, FamilySearch or ZA Opava viewer (result
-                                         of the browser snippet in reference/portals.md (FamilySearch) or
+                                      -> store an image from the eBadatelna, FamilySearch, ZA Opava or AHMP viewer
+                                         (result of the browser snippet in reference/portals.md or
                                          reference/countries/czech-republic.md); then deletes the .json file
   cache.py find <image URL> [--preview preview.jpg]
                                       -> path of the stored image from eBadatelna (/d/… or /a/…), FamilySearch
-                                         ($dist URL or /ark:/61903/3:1:…) or ZA Opava (URL
+                                         ($dist URL or /ark:/61903/3:1:…), ZA Opava or AHMP (URL
                                          showZoomifySeparate…myImageUuid=…), otherwise exit code 1; also prints the size
                                          (a found image counts as one browser opening saved)
+  cache.py from-chrome "<showZoomifySeparate URL>" <Z.imagePath> <width>x<height> [output.jpg] [--full] [--preview preview.jpg]
+                                      -> ZA Opava, AHMP: assemble a scan from Zoomify tiles already loaded into the
+                                         Chrome (Edge, Brave, Chromium) disk cache and store it; zero requests to the
+                                         archive. Half resolution by default (enough for reading), full resolution with --full
   --preview preview.jpg               -> also a 1600 px wide preview right away (to read the page, without network)
 
 The JSON file for `save` holds {"url": <image URL in the viewer>, "data": "data:image/…;base64,…", "w": <width>,
@@ -35,7 +39,16 @@ Only what would otherwise really go to the archive again is counted: for tools b
 from disk, for eBadatelna a hit with `find` (not crops and previews from ebadatelna.py, those would be made from disk
 even without the cache).
 """
-import base64, glob, hashlib, json, os, re, shutil, subprocess, sys
+import base64
+import glob
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 ROOT = os.environ.get("GENEALOGY_IMAGES") or os.path.join(
@@ -210,10 +223,8 @@ def derive(src, out, crop=None, reduce=1):
     return subprocess.run(args + ["-quality", "90", out], capture_output=True).returncode == 0
 
 
-# --- images from the browser (eBadatelna, FamilySearch, ZA Opava) ----------------------------------------------------
+# --- images from the browser (eBadatelna, FamilySearch, ZA Opava, AHMP) ---------------------------------------------
 EBAD = re.compile(r"ebadatelna\.soapraha\.cz/(d|a)/(\d+)/(\d+)")
-
-
 EBAD_WEB = "ebadatelna.soapraha.cz"
 
 
@@ -247,9 +258,13 @@ FS_WEB = "www.familysearch.org"
 ZAO = re.compile(r"archives\.cz/da/showZoomifySeparate\?.*?\bmyImageUuid=([0-9A-Fa-f-]{32,36})")
 ZAO_WEB = "images.archives.cz"
 
+# AHMP (new Archival Catalogue digi.ahmp.cz since Nov 2026): same Zoomify viewer software as ZA Opava
+AHMP = re.compile(r"digi\.ahmp\.cz/pragapublica/showZoomifySeparate\?.*?\bmyImageUuid=([0-9A-Fa-f-]{32,36})")
+AHMP_WEB = "digi-images.ahmp.cz"
+
 
 def from_browser(url):
-    """(cache key, site) for an image URL from a browser viewer (eBadatelna, FamilySearch, ZA Opava), otherwise None."""
+    """(cache key, site) for an image URL from a browser viewer (eBadatelna, FamilySearch, ZA Opava, AHMP), otherwise None."""
     m = EBAD.search(url or "")
     if m:
         return ebadatelna_key(*m.groups()), EBAD_WEB
@@ -259,6 +274,9 @@ def from_browser(url):
     m = ZAO.search(url or "")
     if m:
         return f"zaopava/{m.group(1).replace('-', '').lower()}.jpg", ZAO_WEB
+    m = AHMP.search(url or "")
+    if m:
+        return f"ahmp/{m.group(1).replace('-', '').lower()}.jpg", AHMP_WEB
     return None
 
 
@@ -269,8 +287,150 @@ def _size(p):
     return tuple(map(int, r.stdout.split())) if r and re.fullmatch(r"\d+ \d+", r.stdout.strip()) else None
 
 
+# --- ZA Opava and AHMP: Zoomify tiles from browser disk cache -------------------------------------------------------
+# Both archives send tiles with public Cache-Control headers so Chrome stores them on disk. We read local cache files
+# only – zero requests to the archive. Chrome uses two cache formats: "simple" (<hash>_0 files on macOS/Linux) and
+# "blockfile" (index, data_0..3, f_XXXXXX on Windows).
+TILE = re.compile(r"(/ximage/\S+?\.jpg)/TileGroup\d+/(\d+)-(\d+)-(\d+)\.jpg$", re.I)
+
+
+def _browser_cache_dirs():
+    """Cache_Data directories across all profiles of Chrome, Edge, Brave and Chromium."""
+    home = os.path.expanduser("~")
+    lad = os.environ.get("LOCALAPPDATA") or ""
+    bases = [os.path.join(home, "Library", "Caches", *p) for p in
+             (("Google", "Chrome"), ("Microsoft Edge",), ("BraveSoftware", "Brave-Browser"), ("Chromium",))]
+    bases += [os.path.join(home, ".cache", p) for p in
+              ("google-chrome", "microsoft-edge", "BraveSoftware/Brave-Browser", "chromium")]
+    bases += [os.path.join(lad, *p, "User Data") for p in
+              (("Google", "Chrome"), ("Microsoft Edge",), ("BraveSoftware", "Brave-Browser"), ("Chromium",))] if lad else []
+    return [d for base in bases for d in glob.glob(os.path.join(base, "*", "Cache", "Cache_Data"))]
+
+
+def _simple(folder, needle):
+    """Read Chrome 'simple' disk cache entries (`*_0` files; macOS/Linux) whose key contains `needle`."""
+    eof = (0xf4fa6f45970d41d8).to_bytes(8, "little")
+    for f in glob.glob(os.path.join(folder, "*_0")):
+        try:
+            with open(f, "rb") as fh:
+                b = fh.read()
+        except OSError:
+            continue
+        if len(b) < 24 or b[:8] != (0xfcfb6d1ba7725c30).to_bytes(8, "little"):
+            continue
+        n = int.from_bytes(b[12:16], "little")
+        key = b[24:24 + n].decode("utf-8", "replace")
+        if needle in key:
+            end = b.find(eof, 24 + n)
+            yield key, b[24 + n:end if end > 0 else None]
+
+
+def _blockfile(folder, needle):
+    """Read Chrome 'blockfile' disk cache entries (Windows: `data_1`, `data_N`, `f_XXXXXX`) matching `needle`."""
+    files = {}
+
+    def read_block(addr, size):
+        if not addr >> 31:
+            return None
+        kind = (addr >> 28) & 7
+        if kind == 0:   # external file f_XXXXXX
+            try:
+                with open(os.path.join(folder, f"f_{addr & 0x0FFFFFFF:06x}"), "rb") as fh:
+                    return fh.read(size)
+            except OSError:
+                return None
+        bs = {1: 36, 2: 256, 3: 1024, 4: 4096}.get(kind)
+        if not bs:
+            return None
+        n = (addr >> 16) & 0xFF
+        if n not in files:
+            try:
+                with open(os.path.join(folder, f"data_{n}"), "rb") as fh:
+                    files[n] = fh.read()
+            except OSError:
+                return None
+        start = 8192 + (addr & 0xFFFF) * bs
+        return files[n][start:start + size]
+
+    try:
+        with open(os.path.join(folder, "data_1"), "rb") as fh:
+            d1 = fh.read()
+    except OSError:
+        return
+    for o in range(8192, len(d1) - 256, 256):
+        n = int.from_bytes(d1[o + 32:o + 36], "little")
+        if not 0 < n <= 928:   # key stored inline in the entry (up to 4 blocks)
+            continue
+        key = d1[o + 96:o + 96 + n].decode("utf-8", "replace")
+        if needle not in key:
+            continue
+        size = int.from_bytes(d1[o + 44:o + 48], "little")
+        addr = int.from_bytes(d1[o + 60:o + 64], "little")
+        data = read_block(addr, size) if 0 < size < 2 ** 24 else None
+        if data:
+            yield key, data
+
+
+def tiles_from_browser(image_path):
+    """Return `({(level, x, y): bytes}, formats_set)` for `Z.imagePath` across browser disk caches."""
+    needle = urlsplit(image_path).path if "://" in image_path else image_path
+    tiles, formats = {}, set()
+    for folder in _browser_cache_dirs():
+        if os.path.exists(os.path.join(folder, "data_1")):
+            formats.add("blockfile")
+            source = _blockfile(folder, needle)
+        else:
+            formats.add("simple")
+            source = _simple(folder, needle)
+        for key, data in source:
+            m = TILE.search(key)
+            if m and data[:2] == b"\xff\xd8" and is_complete(data):
+                tiles[tuple(map(int, m.group(2, 3, 4)))] = data
+    return tiles, formats
+
+
+def zoomify_levels(W, H, T=256):
+    """Dimensions of Zoomify pyramid levels from smallest (0) to full resolution."""
+    dims = []
+    while True:
+        dims.insert(0, (W, H))
+        if W <= T and H <= T:
+            return dims
+        W, H = (W + 1) // 2, (H + 1) // 2
+
+
+def assemble_from_browser(image_path, W, H, out, full=False):
+    """Assemble an image from browser-cached Zoomify tiles. Returns `(w, h, missing [(x, y)], formats)`."""
+    tiles, formats = tiles_from_browser(image_path)
+    dims = zoomify_levels(W, H)
+    level = len(dims) - 1 if full else max(0, len(dims) - 2)
+    w, h = dims[level]
+    nx, ny = -(-w // 256), -(-h // 256)
+    missing = [(x, y) for y in range(ny) for x in range(nx) if (level, x, y) not in tiles]
+    if missing:
+        return w, h, missing, formats
+    M = _magick()
+    if not M:
+        sys.exit("ImageMagick (magick) is missing – cannot assemble tiles without it")
+    tmp = tempfile.mkdtemp(prefix="genealogy_tiles_")
+    try:
+        args = [M, "-size", f"{w}x{h}", "xc:white"]
+        for (lv, x, y), data in tiles.items():
+            if lv == level:
+                tile_file = os.path.join(tmp, f"{x}-{y}.jpg")
+                with open(tile_file, "wb") as fh:
+                    fh.write(data)
+                args += [tile_file, "-geometry", f"+{x * 256}+{y * 256}", "-composite"]
+        if subprocess.run(args + ["-quality", "92", out], capture_output=True).returncode:
+            sys.exit("ImageMagick failed to assemble the image")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return w, h, [], formats
+
+
 def _from_file(path):
-    d = json.loads(open(path, encoding="utf-8").read())
+    with open(path, encoding="utf-8") as f:
+        d = json.loads(f.read())
     if isinstance(d, str):   # Playwright stores the result as a JSON string
         d = json.loads(d)
     return d
@@ -298,7 +458,10 @@ def main(a):
     for s in (sys.stdout, sys.stderr):   # UTF-8 output on Windows too without -X utf8
         if hasattr(s, "reconfigure"):
             s.reconfigure(encoding="utf-8", errors="replace")
-    if not a or a[0] in ("-h", "--help"):
+    if a and a[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return
+    if not a:
         sys.exit(__doc__)
     preview = None
     if "--preview" in a:
@@ -327,7 +490,7 @@ def main(a):
             sys.exit(f"missing tiles: {d['missing']} – the browser did not load them; run the tile snippet again "
                      "(it only adds the missing ones) and then the assembly")
         if not source or not str(d.get("data", "")).startswith("data:image/"):
-            sys.exit("the file is not a result of the snippet for eBadatelna, FamilySearch or ZA Opava (image URL "
+            sys.exit("the file is not a result of the snippet for eBadatelna, FamilySearch, ZA Opava or AHMP (image URL "
                      "or image missing)")
         key, web = source
         again = os.path.exists(path_for(key))   # image already stored – the browser loaded it from the archive needlessly
@@ -335,8 +498,8 @@ def main(a):
         if not is_complete(data):
             sys.exit("the image from the browser is not complete (the end of the image is missing) – wait until it "
                      "has loaded and save it again")
-        old = _size(path_for(key)) if again and web == ZAO_WEB else None
-        if old and d.get("w") and old[0] > int(d["w"]):   # ZA Opava: a lower resolution does not overwrite a higher one
+        old = _size(path_for(key)) if again and web in (ZAO_WEB, AHMP_WEB) else None
+        if old and d.get("w") and old[0] > int(d["w"]):   # ZA Opava / AHMP: a lower resolution does not overwrite a higher one
             print(f"the cache already has a larger image ({old[0]} × {old[1]}) – keeping it:", path_for(key))
             os.remove(a[1])
             _preview(path_for(key), preview, old[0])
@@ -354,6 +517,43 @@ def main(a):
             shutil.copyfile(p, a[2])
             print(a[2])
         _preview(p, preview, d.get("w"))
+    elif a[0] == "from-chrome" and len(a) > 3:
+        full = "--full" in a
+        a = [x for x in a if x != "--full"]
+        source = from_browser(a[1])
+        dim = re.fullmatch(r"(\d+)[x×](\d+)", a[3])
+        if not source or source[1] not in (ZAO_WEB, AHMP_WEB) or not dim:
+            sys.exit('usage: cache.py from-chrome "<showZoomifySeparate…myImageUuid=… URL>" <Z.imagePath> '
+                     "<Z.imageW>x<Z.imageH> [output.jpg] [--full] [--preview preview.jpg]")
+        if not _browser_cache_dirs():
+            sys.exit("Chrome, Edge, Brave or Chromium disk cache not found – read the scan from screenshots (reference/portals.md)")
+        W, H = map(int, dim.groups())
+        key = source[0]
+        old = _size(path_for(key)) if os.path.exists(path_for(key)) else None
+        target = path_for(key) + f".{os.getpid()}.tmp.jpg"
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        w, h, missing, formats = assemble_from_browser(a[2], W, H, target, full)
+        if missing:
+            z = 1 if full else 0.5
+            rows = sorted({y for _, y in missing})
+            sys.exit(f"browser cache is missing {len(missing)} tiles (rows {rows[0]}–{rows[-1]} of "
+                     f"{-(-h // 256)}; format {', '.join(sorted(formats))}). The viewer did not load them: pan across "
+                     f"the page (Z.Viewport.zoomAndPanToView(x, y, {z}), 2.5 s pause) and run again. "
+                     "If they still do not appear, the browser cache cannot be read – use screenshots instead.")
+        if old and old[0] > w:
+            os.remove(target)
+            print(f"the cache already has a larger image ({old[0]} × {old[1]}) – keeping it:", path_for(key))
+            p = path_for(key)
+        else:
+            os.replace(target, path_for(key))
+            p = path_for(key)
+            print("saved:", p, f"({w} × {h})")
+        _touch(p)
+        if len(a) > 4:
+            os.makedirs(os.path.dirname(os.path.abspath(a[4])), exist_ok=True)
+            shutil.copyfile(p, a[4])
+            print(a[4])
+        _preview(p, preview, w)
     elif a[0] == "find" and len(a) > 1:
         source = from_browser(a[1])
         p = path_for(source[0]) if source else None

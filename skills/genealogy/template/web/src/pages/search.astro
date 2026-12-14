@@ -1,19 +1,173 @@
 ---
+// Custom Pagefind search client (npm run build -> dist/pagefind):
+// shows portraits or monograms, lifespan, relation, occupation and place (meta from person/[slug].astro),
+// kind filter chips (from Base.astro data-pagefind-filter="kind"), exact-name boost, ?q= URL sync, and pagination.
 import Base from '../layouts/Base.astro';
 ---
 <Base title="Search">
   <h1>Search</h1>
   <p class="lead">Names, places, house numbers, occupations – searches all pages of the website.</p>
-  <link href="/pagefind/pagefind-ui.css" rel="stylesheet" />
-  <div id="search"></div>
-  <script is:inline src="/pagefind/pagefind-ui.js"></script>
+  <form class="sr-form" role="search" onsubmit="return false">
+    <svg class="sr-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2" /><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+    <input id="sr-q" type="search" placeholder="Search a name, place, occupation…" aria-label="Search the website" autocomplete="off" spellcheck="false" />
+  </form>
+  <div id="sr-kinds" class="sr-kinds" role="group" aria-label="Result type" hidden></div>
+  <p id="sr-status" class="sr-status" aria-live="polite"></p>
+  <ol id="sr-results" class="sr-results"></ol>
+  <button id="sr-more" class="sr-more" type="button" hidden>Show more</button>
+
   <script is:inline>
-    window.addEventListener('DOMContentLoaded', () => {
-      if (window.PagefindUI) {
-        new PagefindUI({ element: '#search', showSubResults: true, translations: { placeholder: 'Search a name, a place…', zero_results: 'Nothing found for [SEARCH_TERM]' } });
-      } else {
-        document.getElementById('search').textContent = 'Search is available only after building the website (npm run build).';
+    (async () => {
+      const $ = (id) => document.getElementById(id);
+      const input = $('sr-q'), kindsEl = $('sr-kinds'), status = $('sr-status'), list = $('sr-results'), moreBtn = $('sr-more');
+      let pf;
+      try {
+        pf = await import('/pagefind/pagefind.js');
+        await pf.options({ excerptLength: 22 });
+        await pf.filters(); // load filter counts so totalFilters.kind is populated
+      } catch {
+        status.textContent = 'Search is available only after building the website (npm run build).';
+        input.disabled = true;
+        return;
       }
-    });
+      const ORDER = ['People', 'Families', 'Records', 'Villages', 'Houses', 'Lines', 'Pages'];
+      const ICONS = { Families: '⚭', Records: '✒', Villages: '⌂', Houses: '⌂', Lines: '❦', Pages: '❧' };
+      const SINGULAR = {
+        People: 'Person',
+        Families: 'Family',
+        Records: 'Register record',
+        Villages: 'Village',
+        Houses: 'House',
+        Lines: 'Family line',
+        Pages: 'Page',
+      };
+      const PAGE_SIZE = 15;
+      let kind = '', lastSearch = null, results = [], shown = 0, runId = 0;
+      const esc = (t = '') => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+      const fold = (t = '') => String(t).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+      const countText = (n) => `${n} ${n === 1 ? 'result' : 'results'}`;
+
+      const thumb = (d) => {
+        const m = d.meta || {};
+        if (m.photo) return `<img class="portrait" src="${esc(m.photo)}" alt="" loading="lazy">`;
+        if (m.kind === 'People') return `<span class="monogram" aria-hidden="true">${esc(m.monogram || '?')}</span>`;
+        if (m.image && (m.kind === 'Records' || m.kind === 'Houses' || m.kind === 'Villages')) {
+          return `<img class="sr-thumb" src="${esc(m.image)}" alt="" loading="lazy">`;
+        }
+        return `<span class="monogram sr-glyph" aria-hidden="true">${ICONS[m.kind] || '❧'}</span>`;
+      };
+
+      const renderRow = (d, words) => {
+        const m = d.meta || {};
+        const title = (m.title || d.url).replace(/^Family:\s*/i, '');
+        const details = [m.life, m.desc].filter(Boolean).join(' · ');
+        // For people and families matched directly by name, metadata is cleaner than an excerpt.
+        const inTitle = words.length > 0 && words.every((s) => fold(title).includes(s));
+        const personal = m.kind === 'People' || m.kind === 'Families';
+        const excerpt = personal && inTitle ? '' : (d.excerpt || '');
+        const subs = !personal && (d.sub_results || []).filter((s) => s.url !== d.url && s.title !== title).slice(0, 3);
+        return `<li class="sr-item">
+          <a class="sr-main" href="${esc(d.url)}">
+            ${thumb(d)}
+            <span class="sr-text">
+              <span class="sr-kind">${esc(SINGULAR[m.kind] || 'Page')}</span>
+              <span class="sr-title">${esc(title)}</span>
+              ${details ? `<span class="sr-meta">${esc(details)}</span>` : ''}
+              ${excerpt ? `<span class="sr-excerpt">${excerpt}</span>` : ''}
+            </span>
+          </a>
+          ${subs && subs.length ? `<ul class="sr-sub">${subs.map((s) => `<li><a href="${esc(s.url)}"><strong>${esc(s.title)}</strong> – ${s.excerpt}</a></li>`).join('')}</ul>` : ''}
+        </li>`;
+      };
+
+      const renderKinds = (total) => {
+        const counts = lastSearch?.totalFilters?.kind || {};
+        const kinds = ORDER.filter((x) => counts[x]);
+        if (kind && !counts[kind]) kind = '';
+        kindsEl.hidden = kinds.length < 2;
+        kindsEl.innerHTML = [['', `All (${total})`], ...kinds.map((x) => [x, `${x} (${counts[x]})`])]
+          .map(([k, t]) => `<button type="button" data-kind="${esc(k)}" aria-pressed="${k === kind}">${esc(t)}</button>`).join('');
+      };
+
+      const showMore = async (words, myRun) => {
+        const batch = results.slice(shown, shown + PAGE_SIZE);
+        const data = await Promise.all(batch.map((r) => r.data()));
+        if (myRun !== runId) return;
+        // Boost exact title matches (e.g. a village, line, or person name) and people matching all query words.
+        const score = (d) => {
+          const t = fold((d.meta?.title || '').replace(/^Family:\s*/i, '').replace(/\s+line$/i, ''));
+          if (t === words.join(' ')) return 0;
+          return words.every((s) => t.includes(s)) ? (d.meta?.kind === 'People' ? 1 : 2) : 3;
+        };
+        if (shown === 0) data.sort((a, b) => score(a) - score(b));
+        list.insertAdjacentHTML('beforeend', data.map((d) => renderRow(d, words)).join(''));
+        shown += batch.length;
+        moreBtn.hidden = shown >= results.length;
+      };
+
+      const search = async () => {
+        const q = input.value.trim();
+        const myRun = ++runId;
+        const url = new URL(location.href);
+        if (q) url.searchParams.set('q', q); else url.searchParams.delete('q');
+        history.replaceState(null, '', url);
+        if (!q) { list.innerHTML = ''; status.textContent = ''; kindsEl.hidden = true; moreBtn.hidden = true; return; }
+        const s = await pf.debouncedSearch(q, kind ? { filters: { kind } } : {}, 250);
+        if (s === null || myRun !== runId) return;
+        lastSearch = s;
+        const total = Object.values(s.totalFilters?.kind || {}).reduce((a, b) => a + b, 0) || s.unfilteredResultCount;
+        renderKinds(total);
+        results = s.results;
+        shown = 0;
+        list.innerHTML = '';
+        status.textContent = results.length ? `${countText(results.length)} for “${q}”` : `Nothing found for “${q}”. Try part of a name or another spelling.`;
+        const words = fold(q).split(/\s+/).filter(Boolean);
+        await showMore(words, myRun);
+      };
+
+      input.addEventListener('input', search);
+      kindsEl.addEventListener('click', (e) => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        kind = b.dataset.kind || '';
+        search();
+      });
+      moreBtn.addEventListener('click', () => showMore(fold(input.value.trim()).split(/\s+/).filter(Boolean), runId));
+      const q0 = new URL(location.href).searchParams.get('q');
+      if (q0) { input.value = q0; search(); }
+      input.focus();
+    })();
   </script>
 </Base>
+
+<style is:global>
+  .sr-form { position: relative; margin: 1.2rem 0 .8rem; }
+  .sr-icon { position: absolute; left: 1rem; top: 50%; width: 1.3rem; height: 1.3rem; transform: translateY(-50%); color: var(--soft); pointer-events: none; }
+  #sr-q { width: 100%; box-sizing: border-box; font: inherit; font-size: 1.15rem; padding: .85rem 1rem .85rem 3rem; border: 1px solid var(--line); border-radius: var(--radius);
+    background: var(--paper); color: var(--ink); box-shadow: var(--shadow); }
+  #sr-q:focus { outline: 2px solid var(--line-strong); outline-offset: 1px; }
+  .sr-kinds { display: flex; flex-wrap: wrap; gap: .4rem; margin: .4rem 0 .6rem; }
+  .sr-kinds button { font: inherit; font-size: .9rem; padding: .3rem .8rem; border-radius: 999px; border: 1px solid var(--line); background: var(--paper); color: var(--muted); cursor: pointer; }
+  .sr-kinds button[aria-pressed='true'] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .sr-status { font-weight: 600; color: var(--muted); margin: .6rem 0; }
+  .sr-results { list-style: none; padding: 0; margin: 0; }
+  .sr-item { border-top: 1px solid var(--line); }
+  .sr-main { display: flex; gap: 1rem; align-items: flex-start; padding: .9rem .4rem; color: inherit; text-decoration: none; border-radius: 8px; }
+  .sr-main:hover { background: var(--accent-soft); }
+  .sr-main:hover .sr-title { color: var(--accent); }
+  .sr-main .portrait, .sr-main .monogram { margin-top: .1rem; }
+  .sr-glyph { font-size: 1.3rem; font-style: normal; }
+  .sr-thumb { flex: none; width: 3.2rem; height: 3.2rem; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
+  .sr-text { display: flex; flex-direction: column; gap: .1rem; min-width: 0; }
+  .sr-kind { font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; color: var(--soft); }
+  .sr-title { font-family: var(--serif); font-size: 1.2rem; font-weight: 600; color: var(--ink); }
+  .sr-meta { color: var(--muted); }
+  .sr-excerpt { font-size: .92rem; color: var(--soft); overflow-wrap: anywhere; }
+  .sr-excerpt mark, .sr-sub mark { background: var(--gold-soft); color: inherit; padding: 0 .1em; border-radius: 2px; }
+  .sr-sub { list-style: none; margin: -.4rem 0 .8rem 4.6rem; padding: 0; font-size: .9rem; }
+  .sr-sub li { margin: .25rem 0; }
+  .sr-sub a { color: var(--soft); text-decoration: none; }
+  .sr-sub a strong { color: var(--accent); font-weight: 600; }
+  .sr-more { font: inherit; margin: 1rem 0; padding: .5rem 1.2rem; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--paper); color: var(--accent); cursor: pointer; }
+  @media (max-width: 600px) { .sr-sub { margin-left: 0; } .sr-main { gap: .7rem; } }
+</style>

@@ -1,12 +1,12 @@
 // Sign-in gate for Netlify (Edge Function). tools/export_web.py builds edge-functions/gate.js from this template
-// – do not edit by hand. The answer to the family question is not here, only its fingerprint (SHA-256),
-// which the login page stores in a cookie.
-const HASH = '{{HASH}}';
+// – do not edit by hand. The answer to the family question is not here, only a list of SHA-256 fingerprints
+// of the accepted answers, which the login page stores in a cookie.
+const HASHES = {{HASHES}};
 
 export default async (request, context) => {
   const url = new URL(request.url);
   if (url.pathname === '/login.html') return context.next();
-  if (context.cookies.get('genealogy') === HASH) {
+  if (HASHES.includes(context.cookies.get('genealogy'))) {
     const res = await context.next();
     res.headers.set('X-Robots-Tag', 'noindex, nofollow');
     return res;

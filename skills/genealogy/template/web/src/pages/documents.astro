@@ -1,7 +1,9 @@
 ---
 import Base from '../layouts/Base.astro';
 import PersonLink from '../components/PersonLink.astro';
-import { docs } from '../lib/data.js';
+import { docs, lines, docLines, lineDocsCount } from '../lib/data.js';
+import { dimensions } from '../lib/dimensions.js';
+
 // document `type` values from data/documents.json (any other value is listed under "Other")
 const groups = [
   ['photo', 'Photographs'],
@@ -16,25 +18,79 @@ const known = new Set(groups.map(([k]) => k));
 const year = (d) => parseInt(String(d.date || '').match(/\d{4}/)?.[0] || '9999');
 const kindOf = (d) => (known.has(d.kind || 'photo') ? d.kind || 'photo' : 'other');
 const byKind = (k) => docs.filter((d) => kindOf(d) === k).sort((a, b) => year(a) - year(b));
+
+const lineList = Object.values(lines).sort((a, b) => a.k - b.k);
+const counts = Object.fromEntries(lineList.map((l) => [l.slug, lineDocsCount(l.slug)]));
+const filters = lineList.filter((l) => counts[l.slug] > 0);
 ---
 <Base title="Documents & photos" description="Family photographs, certificates and memoirs">
-  <h1>Documents & photos</h1>
+  <h1>Documents &amp; photos</h1>
   <p class="lead">Everything the family has shared – photographs, baptism and marriage certificates, memoirs. Click to open an image full size.
     Each shows whom it concerns; more information is on the person's page.</p>
   <p class="small">Count: {docs.length}. Do you have more photos or documents at home? Send them – we will gladly add them here.</p>
+  {filters.length > 1 && (
+    <nav class="line-filter" aria-label="Documents by line">
+      <a class="chip" href="/documents/" data-line="" aria-current="page">All <span class="muted">{docs.length}</span></a>
+      {filters.map((l) => (
+        <a class="chip" href={`/documents/?line=${l.slug}`} data-line={l.slug}><span class="dot" style={`background:${l.color}`}></span>{l.name} <span class="muted">{counts[l.slug]}</span></a>
+      ))}
+    </nav>
+  )}
+  <p class="small muted line-filter-note" hidden>Items concerning the whole family (all lines) appear under "All".</p>
   {groups.map(([k, title]) => byKind(k).length > 0 && (
-    <>
-      <h2>{title} <span class="small muted">({byKind(k).length})</span></h2>
+    <section class="docs-group">
+      <h2>{title} <span class="small muted">(<span class="docs-count">{byKind(k).length}</span>)</span></h2>
       <div class="docs">
         {byKind(k).map((d) => (
-          <figure>
-            <a href={`/img/${d.img}.jpg`} target="_blank" rel="noopener"><img src={`/img/${d.img}.jpg`} alt={d.caption} loading="lazy" /></a>
+          <figure data-lines={docLines(d).join(' ')}>
+            <a href={`/img/${d.img}.jpg`} target="_blank" rel="noopener" data-lb="doc"><img src={`/img/${d.img}.jpg`} alt={d.caption} loading="lazy" {...dimensions(d.img)} /></a>
             <figcaption>{d.date && <strong>{d.date}: </strong>}{d.caption}
               {d.people.length > 0 && <span class="doc-people">{d.people.map((s, i) => <>{i > 0 && ', '}<PersonLink slug={s} showYears={false} /></>)}</span>}
             </figcaption>
           </figure>
         ))}
       </div>
-    </>
+    </section>
   ))}
+  <p class="line-filter-empty muted" hidden>No documents recorded for this line yet.</p>
 </Base>
+
+<script>
+  // Filter by line: /documents/?line=<slug>. Without JavaScript all documents remain visible.
+  const applyFilter = (line: string) => {
+    let total = 0;
+    document.querySelectorAll<HTMLElement>('.docs-group').forEach((sec) => {
+      let n = 0;
+      sec.querySelectorAll<HTMLElement>('figure[data-lines]').forEach((f) => {
+        const show = !line || (f.dataset.lines ?? '').split(' ').includes(line);
+        f.hidden = !show;
+        if (show) n++;
+      });
+      sec.hidden = n === 0;
+      const cnt = sec.querySelector('.docs-count');
+      if (cnt) cnt.textContent = String(n);
+      total += n;
+    });
+    document.querySelectorAll<HTMLAnchorElement>('.line-filter a').forEach((a) => {
+      if ((a.dataset.line ?? '') === line) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
+    });
+    const note = document.querySelector<HTMLElement>('.line-filter-note');
+    if (note) note.hidden = !line;
+    const empty = document.querySelector<HTMLElement>('.line-filter-empty');
+    if (empty) empty.hidden = total > 0 || !line;
+  };
+  const fromUrl = () => {
+    const line = new URLSearchParams(location.search).get('line') ?? '';
+    return document.querySelector(`.line-filter a[data-line="${CSS.escape(line)}"]`) ? line : '';
+  };
+  applyFilter(fromUrl());
+  document.querySelector('.line-filter')?.addEventListener('click', (e) => {
+    const a = (e.target as Element).closest<HTMLAnchorElement>('a[data-line]');
+    if (!a || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    e.preventDefault();
+    history.pushState(null, '', a.href);
+    applyFilter(a.dataset.line ?? '');
+  });
+  addEventListener('popstate', () => applyFilter(fromUrl()));
+</script>

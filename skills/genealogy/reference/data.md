@@ -5,6 +5,22 @@ All data are in `data/`. The website is generated from them (`npm run data`); ne
 `SKILL_DIR/template/sample/`. Add and change items of the JSON files with `python3 -I tools/write.py` (it keeps the
 file's format, see SKILL.md → Writing data).
 
+## Querying large projects without blowing up context
+Once a project grows beyond a few dozen people and records, **never read the full `people.py`, `records.json`,
+`transcripts.json`, `volumes.json`, or `research_log.md` into context**. Query them with the dedicated CLI tools:
+- `python3 -I tools/info.py person <k> | record <key> | volume <id|call_no> | search <text> | status <line> | overview`
+  (uses a local SQLite FTS5 cache at `work/index.sqlite`, refreshed automatically or via `info.py index`; pass
+  `--short` for compact helper output).
+- `python3 -I tools/log.py` (last 5 rows; `-n 12`, `--row 640 645`, `--search Novak Holice`, `--next-steps [--since N]`).
+- `python3 -I tools/find_mentions.py "Novak" "Holice" [--all]` — searches every reader-facing text across `data/` and
+  `web/src/` (case- and diacritic-insensitive) so prose stays consistent after any edit.
+
+Keep working state files bounded:
+- **`data/STATUS.md` ≤ 8 KB** — move finished rounds to `data/rounds_history.md`.
+- Any planning file (`data/plans/*.md`) ≤ 24 KB; link open steps to log rows (`log #42` / `continues log #42`).
+- Consolidate all unsent e-mails and archive inquiries strictly in **`data/archive_requests.md`** (never leave draft
+  letters scattered in `work/`).
+
 **Dates** are written in one canonical form everywhere (facts, `date` fields, stories): `12 Mar 1873` (day, English
 three-letter month, year); also `Mar 1873` or `1873`. Approximations: `c. 1720`, `before 1740`, `after 1801`,
 `between 1700 and 1705`. The tools also accept old numeric dates `12. 3. 1873`, `12.03.1873`, `12/03/1873`
@@ -24,11 +40,13 @@ The father of ancestor 22 is 44, the mother 45; the child of ancestor 45 is 22 (
 
 ```python
 P = {
- 8: dict(n="Jan Novák", y="1890–1944", st="doc",
-         f=["* 14 Feb 1890 Holice no. 112", "blacksmith", "× 20 Jun 1919 Holice Josefa Pokorná", "† 1944 Holice"],
+ 8: dict(n="Jan Novák", y="1890–1944", st="doc", occ="blacksmith",
+         f=["* 14 Feb 1890 Holice no. 112", "blacksmith", "× 20 Jun 1919 Holice, Josefa Pokorná",
+            "† 1944 Holice, cause: pneumonia"],
          r=["holice_baptism_jan_novak_1890", "holice_marriage_jan_novak_josefa_pokorna_1919"],
          summary="Jan was the fourth generation of blacksmiths at no. 112 in Holice. He married Josefa from the "
                  "neighbouring village in 1919 and ran the forge through the hard 1930s.",
+         summary_sources=["holice_baptism_jan_novak_1890", "family memories (granddaughter Maria)"],
          note="Research notes: why uncertain / contradiction / where a fact comes from"),
  9: dict(n="Josefa Pokorná", y="* 1895", st="doc", f=[...], r=[...]),
  33: dict(n="father unknown", st="unk", f=[], note="Illegitimate son; the father is not in the register."),
@@ -38,31 +56,46 @@ P = {
   `"c. 1720–1785"`, `"1680 – before 1740"`, `"† 1940"` if only the death is known; nothing known → `""`).
 - `f` facts: start with `*` (birth/baptism), `×` (marriage), `†` (death/burial) or are free text (trade,
   residence). Place names in the facts are used by the map (`places.json` → `re`).
-  A marriage names the partner (`× 1919 Holice Josefa Pokorná`); `check.py` reports when no marriage names the
-  person with the neighbouring number (husband 2k, wife 2k+1, also via `SAME`). For `doc` it reports a house number
-  that appears in no cited record (`summary`, transcription); a number taken from elsewhere is marked by its source:
-  `* 1862 Ostřetín no. 23 (per online tree)` or `(family story)`. Facts from a baptism or burial instead of the birth or
-  death itself start with `* (baptism) 3 Mar 1760 …` / `† (burial) 20 Mar 1773 …`.
-- `r` keys of records in `records.json`; add them with `python3 -I tools/write.py link <number> <key> [<key> …]`
-  (for `SIDE` a part of the name instead of the number) – the tool keeps the rest of the file and checks that the
-  record exists. `st` see `registers.md` → Status of data.
+  - **Canonical syntax with comma before complement:**
+    - Marriage: `× <date> <place> [no. N], <partner>` (e.g. `× 20 Jun 1919 Holice, Josefa Pokorná`). `check.py` reports
+      when no marriage names the neighbouring spouse (husband 2k, wife 2k+1, also via `SAME`).
+    - Death with cause: `† <date> <place> [no. N], cause: <cause>` — exported as `deathCause` for statistics, while
+      `cause:` is stripped from narrative prose (`privacy.md` applies to recent deaths!).
+    - **At most one `*` fact and one `†` fact per person** (`fact_checks.py` flags duplicates; when only baptism or
+      burial is known, write `* (baptism) 3 Mar 1760 …` / `† (burial) 20 Mar 1773 …`).
+  - For `doc`, `check.py` reports a house number that appears in no cited record (`summary`, transcription); a number
+    taken from elsewhere is marked by its source: `* 1862 Ostřetín no. 23 (per online tree)` or `(family story)`.
+- `occ` (optional, recommended): single primary occupation (`"blacksmith"`, `"farmer"`), set via
+  `person.py <n> occ="blacksmith"`. Used on person cards, search results, and occupation statistics.
+- `r` keys of records in `records.json`; add or remove them with `python3 -I tools/write.py link <number> <key>`
+  (or `tools/person.py <n> r+=<key> r-=<key>`). `st` see `registers.md` → Status of data.
+- `no_record` (optional): short reason why a `prob` ancestor cites no record in `r` yet (e.g.
+  `no_record="named only in son's 1790 marriage; own records not yet found"`), clearing `fact_checks.py` warnings.
 - `summary` – **a short readable text** about the person (2–5 sentences, in the family's language, storytelling,
-  no research apparatus). Shown prominently on the person's page. Set it with `tools/person.py <n> summary="…"`.
+  no research apparatus). Shown prominently on the person's page. Optional `summary_sources` (`ss+=`/`ss-=`) lists the
+  supporting record keys or family sources for the summary.
 - `note` – **long research notes** (why uncertain, contradictions, which ranges were searched). On the website they
   are collapsed under "Research notes", so they may be technical. Do not put sensitive content here without
   approval – it still goes to the website.
+- `children` (optional, **on `k=1` only**): list of living/root children dicts (name, birth year only for living),
+  exported to `site.json` as `rootChildren`.
+- `ged`, `uid` (optional): external GEDCOM person ID (`@I12@`) and `_UID` linking this ancestor to an existing
+  MyHeritage/Gramps tree for differential export (`ged_export.py --diff`). Set via `tools/write.py ged` or in bulk via
+  `tools/ged_import.py <tree.ged> "Root" --ged-id --write`.
 - Unknown parent: `n="father unknown"` / `"mother unknown"` with `st="unk"` (the website shows it as unknown, not as
   a name).
 - `sex` only for person 1 (`"M"`/`"F"`; for the others it follows from the number).
 - Living people: name and birth year only (`note="Living – basic data only."`).
-- Small edits of one person: `python3 -I tools/person.py <n> st=doc r+=<key> f+="text" f-="text"
-  fr="old=>new" note="…" note+="…" summary="…" y="…"` – changes only that person's line.
-- `LINES = {8: ("Novák", "Blacksmiths of Holice…"), …}` – only numbers 8–15; the line name = the surname (plural
-  form as the family says it). Fill it in as soon as you know the great-grandparent – without `LINES` the website
-  shows no lines and no story hint comes.
+- Small edits or adding one person: `python3 -I tools/person.py <n> [--new n="Name"] [st=doc] [occ=farmer] [r+=<key>]
+  [r-=<key>] [f+="text"] [f-="text"] [fr="old=>new"] [ss+="src"] [note="…"] [note+="…"] [summary="…"] [no_record="…"]
+  [y="…"]` – changes only that person's line (preserves both `dict(...)` and `{...}` styles).
+- `LINES = {8: ("Novák", "Blacksmiths of Holice…"), …}` – numbers 8–15 (or 16–31 for 16-line trees); the line name =
+  the surname (plural form as the family says it). Fill it in as soon as you know the great-grandparent – without
+  `LINES` the website shows no lines and no story hint comes.
 - `SIDE` – siblings and other relatives: `dict(k=<ancestor number>, n="Josef Novák (1865–1920)", t="text", r=[keys])`.
-- `ISSUES` – pairs `("Question", "Resolved: … / Hypothesis: … / Open: …")` → the page "Open questions" (resolved ones
-  are hidden). It goes to the website – nothing sensitive without consent.
+- `ISSUES` – tuples `("Question", "Resolved: … / Hypothesis: … / Open: …", [person_ids])` (2-tuples without
+  `[person_ids]` still work, 3-tuples link issues to specific people and line pages) → shown on "Open questions" when
+  not resolved. It goes to the website – nothing sensitive without consent.
 - `HYPOTHESES` – `dict(line=8, title="…", text="…", items=[("name", "text")], records=[keys])` → the line's page.
 - `SAME = {350: 140}` – an ancestor who appears twice in the tree (alias → main number; the alias in `P` may have
   `f=["SAME PERSON as 140"]`).
@@ -77,16 +110,20 @@ P = {
   "checked_by": ["AI model Claude Fable 5.2 (19 Nov 2026)"]}]
 ```
 - `key`: lowercase ASCII without diacritics, `<place>_<baptism|marriage|death|burial|census|…>_<names>_<year>`.
-  It is also the image name in `crops/` and `sources/`.
-- `kind`: `B` birth/baptism, `M` marriage, `D` death/burial, `C` census, `O` other source (land record, newspaper,
-  document, index copy…).
+  It is also the image name in `crops/` and `sources/` (exported as `/img/<key>.jpg` and `/full/<key>.jpg`).
+- `kind`: `B` birth/baptism, `M` marriage, `D` death/burial, `C` census, `I` index, `U` urbarium / land register, `O`
+  other source (newspaper, document, court file…).
 - `date` in the canonical form ("14 Feb 1890", "Mar 1867", "1797") – the website sorts by it.
-- `summary`: the content in a sentence or two, including godparents/witnesses (`tools/godparents.py` reads them).
+- `summary`: the content in a sentence or two, including godparents/witnesses (`tools/godparents.py` reads them) and
+  same-page letter comparisons for uncertain readings (`registers.md`).
 - `link`: permalink to the image on the portal (the image you really read from).
 - `read_by`: who read and wrote the entry; `checked_by`: list of independent checks. Models always as
-  `"AI model Claude <Model> <version> (<date>)"`, humans as `"genealogist <Name> (<source>, <year>)"`; a professional
+  `"AI model <Name> <version> (<date>)"` (e.g. `"AI model Claude Opus 5.5 (18 Nov 2026)"`,
+  `"AI model Gemini 4 Carbon (19 Nov 2026)"`), humans as `"genealogist <Name> (<source>, <year>)"`; a professional
   genealogist's transcription counts as a check. Shown on the record page ("Read by" / "Checked by").
 - `crop`: optional, a different image name if the crop is not named after the key.
+- `excluded`: optional string (`"excluded": "different couple of same name, see case X"`) marking a read-and-ruled-out
+  candidate record kept for auditability without appearing on the public website or triggering unused-record warnings.
 - `sample: true` marks the invented records of the sample family (`new_project.py --sample`); `check.py` reports them
   when they are left in a real project.
 
@@ -94,6 +131,8 @@ P = {
 `{"1a0b2337": {"archive": "Regional archive X – Collection of registers", "portal": "<portal>", "title": "B Holice
 1880–1900, ref. …", "description": "villages…", "url": "link to the volume", "images": 412, "orientation": {…}}}`
 – portal tools write it themselves (e.g. `aron_img.py <apu> volume`), otherwise `tools/write.py volumes`.
+Offline sources that have no online URL use one of the reserved `portal` values exempt from URL checks:
+`"registry office"`, `"official extract"`, or `"archive – ordered scan"`.
 `orientation` (optional) records what you learned about the book's structure so that you and helpers need not find
 it again: e.g. `{"years": {"1746": 104, "1760": 151}, "sections": [["Lhota", 1, 48], ["Ves", 49, 82]],
 "offset": "image = folio + 3 (images 10–200)", "note": "index at the end, images 380–405"}`. Update it whenever a
@@ -148,39 +187,79 @@ See `web.md`. Besides the website texts and the gate it holds `country` (the mai
 map queries, e.g. `"Belgium"`) and optionally `ai_models` (`{"Opus": "Claude Opus 5.5", "Fable": "Claude Fable 5.2"}` –
 short model names in the data are shown on the website as "AI model <full name>").
 
-## `maps.json` – optional
-Crops of old maps (cadastral sketches, town plans) with the family's houses, `[{"img": "<image key in crops/>", …}]`;
-made from a map image with `crop.py` (see the country guide, e.g. `cuzk_maps.py`). `write.py documents --rename`
-checks image keys against it.
+## Optional rich-content & stability files (zero errors if absent)
 
-## `variants.json` – optional site variants
-See `web.md` → Site variants.
+### `houses.json` – ancestral houses & historical maps
+Curated list of ancestral houses (`tools/write.py houses <slug> work/house.json`; discovered via `tools/houses.py
+analyze`, validated via `tools/houses.py build` and `tools/check.py`). Full workflow in `methodology/house_history.md`.
+Fields: `slug`, `village`, `house_no`, `alt_house_no[]`, `title`, `side?`, `line`, `building_type`,
+`building_type_hist?`, `standing_today`, `status` (`"verified"` | `"draft"`), `lat`, `lon`, `address`, `description`,
+`architectural_note`, `people: [int]`, `records: [key]`, `photos: [img | {img, caption, date, source, pair?}]`,
+`maps: [{layer, year, img, caption, source, extent?: {crs, bbox: [x0, y0, x1, y1]}}]`.
+When two or more maps share a valid `extent` whose aspect ratio matches the image dimensions, `/house/<slug>/`
+activates the interactive dual-map opacity comparator automatically.
 
-## `watched.json` – optional
-What `tools/news_watch.py` watches: `{"github": ["owner/repo"], "aron": {"<search term>": "<why>"}, "pages": {"<url>":
-"<why>"}}` – repositories, Czech ARON searches where a book is still missing, web pages. Empty by default; the state of
-the last run is in `data/watch_state.json`. `news_watch.py --github-only` skips archive requests.
+### `villages/<slug>.json` – village chronicles
+One JSON file per ancestral village/town (full two-agent workflow in `methodology/village_chronicles.md`):
+`{village, place?, re?, intro?, emblem?: {title, svg}, photos?: [...], events: [{from, to?, title, text, w, status:
+"verified"|"draft"|"disputed"|"refuted", sources: [...]}]}`.
+Only `"verified"` events are published on `/villages/<slug>/` and injected into ancestors' Life Story and Metro
+Timeline.
+
+### `signatures.json` – ancestor signatures and crosses
+List of authentic signatures or three-cross marks cropped from registers or land books (`tools/write.py signatures`):
+`[{"person": 8, "record": "holice_marriage_jan_novak_1919", "year": 1919, "kind": "signature", "img":
+"sig_jan_novak_1919", "text": "Jan Novák", "caption": "Signature at his 1919 wedding."}]` (`kind`: `"signature"` or
+`"crosses"`). Shown on the person's page and `/signatures/`. Always verify the signature is not the clerk's hand or a
+`"L. S."` copy (`stories.md`).
+
+### `customs.md` – period customs & life essays
+YAML frontmatter (`title`, `lead`, optional `boxes: {"story": {"Chapter heading": "customs_heading"}, "curiosities":
+{...}}`) followed by `##` chapters with `[^n]` footnotes. Shown on `/customs/`, with optional contextual "Period boxes"
+injected into Story and Curiosities chapters.
+
+### `family_questions.json` – structured open questions for relatives
+`{"callout": {"heading": "Can you help?", "paragraphs": [...]}, "sides": {"paternal": {"name": "Paternal side",
+"questions": [{"title": "…", "text": "…", "lines": ["novak"]}]}}}`.
+Rendered on `/open-questions/` (filterable by `?line=`). When absent or empty, `/open-questions/` falls back cleanly to
+`ISSUES` from `people.py` plus `offline_sources.md`.
+
+### `slugs.json` – frozen person URLs & redirects
+`{"<worker>": {"<k>": "<slug>"}, "_redirects": {"<worker>": {"<old>": "<new>"}}}` (keyed by Cloudflare worker name
+`cloudflare.worker`, default `"genealogy"`). Managed automatically by `export_web.py` so renaming or refining a
+person's name/year does not break existing bookmarks or shared links (`redirects` pages forward old slugs to the new
+URL).
+
+### `maps.json`, `variants.json`, `watched.json`
+- `maps.json`: standalone map crops (`[{"img": "<image key in crops/>", …}]`); checked by `write.py documents --rename`.
+- `variants.json`: optional site variants per branch/side (`web.md` → Site variants).
+- `watched.json`: repositories, Czech ARON queries, and web pages watched by `tools/news_watch.py` (`--github-only`
+  skips archive requests); state stored in `data/watch_state.json`.
 
 ## Markdown notes
 - `research_log.md` – table `| # | date | source | range | searched | result | citation |`, new rows at the end, also
   negative ones; in the range say **"with evidence"** or **"orientation only"**. Shown on the website as "Research
-  log" – no living people with full birth dates there (`check.py` warns).
-- `curiosities.md` – `## Heading` + text, links `[Name](/person/<slug>/)`, a `Sources:` line under each section.
-- `story.md` – the main line's story: front matter `title`, `lead` + chapters `##`, each ending with `Sources:`;
-  further lines in `story_<line>.md`. If the file does not exist, the menu item is hidden. How to write: `stories.md`.
+  log" – no living people with full birth dates there (`check.py` warns). Read via `tools/log.py`.
+- `curiosities.md` – `## Heading` + text, links `[Name](/person/<slug>/)`, `[^n]` footnotes (legacy `Sources:` lines
+  still accepted).
+- `story.md` – the main line's story: front matter `title`, `lead` + chapters `##`, each with `[^n]` footnotes (or
+  `Sources:`); further lines in `story_<line>.md`. If the file does not exist, the menu item is hidden. How to write:
+  `stories.md`.
 - `proof_summary.md` – proof summaries of disputed links (`methodology.md` → Competing candidates and proof).
 - `sensitive_review.md` – sensitive findings and the user's decisions (`privacy.md`).
-- `archive_requests.md` – what can only be found on site or on request, and the e-mails sent (one per institution).
+- `archive_requests.md` – single place for all offline inquiries and unsent/sent e-mail drafts (one e-mail per
+  institution).
 - `offline_sources.md` – sources that exist only physically (archive, library), for a visit or a hired genealogist.
 - `family_info.md` – who in the family said what, documents received.
-- `rounds_history.md` – older "In progress" points moved out of `STATUS.md` so that it stays short.
-- Notes for Claude inside Markdown are written as `<!-- … -->` – they do not go to the website.
+- `rounds_history.md` – older "In progress" points moved out of `STATUS.md` so `STATUS.md` stays `<= 8 KB`.
+- Internal comments inside Markdown are written as `<!-- … -->` – they do not go to the website.
 - `cases/<case>.json` – competing candidates (`tools/cases.py`); research state only, the website does not read it.
 
 ## Links to people (slug)
 Slug = name without diacritics + year, e.g. `jan-novak-1890`; on a collision the person's number is added. Exact
-slugs after `npm run data` in `web/src/data/site.json` (`people`). Renaming a person changes the slug – fix the links
-in the texts. Family pages join two slugs with `-and-` (`jan-novak-1890-and-josefa-pokorna-1895`).
+slugs after `npm run data` are in `web/src/data/site.json` (`people`) and frozen in `data/slugs.json`. When a slug
+changes, `export_web.py` records a redirect in `slugs.json` → `_redirects`, and you should still update prose links
+using `tools/find_mentions.py`. Family pages join two slugs with `-and-` (`jan-novak-1890-and-josefa-pokorna-1895`).
 
 ## Importing a family tree (Phase 1)
 - **GEDCOM** (`.ged`, export from MyHeritage/Geni/FamilySearch/Ancestry/Gramps):
@@ -204,3 +283,27 @@ in the texts. Family pages join two slugs with `-and-` (`jan-novak-1890-and-jose
 - Data from trees (also Smart Matches) are only a guide to the entry – the date and house lead you to the page, but
   **always verify the names in the entry** (a real mistake: a "marriage" from a Smart Match was another couple from the
   same house).
+
+## Exporting to GEDCOM 5.5.1 (`tools/ged_export.py`)
+Exports the documented tree (people, events, sources, transcripts, and media) to GEDCOM 5.5.1 for MyHeritage, Family
+Tree Builder (FTB), Gramps, Ancestry, and other genealogy software.
+- **Default ZIP** (`work/tree.zip` = `tree.ged` + `media/`): `python3 -I tools/ged_export.py [--full-res] [--root <n>]`
+- **Unpacked folder** (recommended for **Family Tree Builder** and **Gramps**, uses absolute image paths, attaches
+  record crops to the person, includes full-res scans from `sources/`): `python3 -I tools/ged_export.py --folder`
+  (`work/tree/`).
+- **Text-only GEDCOM** (no media links): `python3 -I tools/ged_export.py --no-images` (`work/tree.ged`).
+- **MyHeritage house numbers (`--house-in-place`):** MyHeritage ignores event `ADDR`, so pass `--house-in-place` to
+  include house numbers inside `PLAC` (`"Holice no. 112, …"`) while still keeping `ADDR` for other programs.
+- **Custom output & overwrite:** `--output <path>` (never inside `web/`), `--overwrite` (for `--folder` only replaces
+  `tree.ged` and `media/`).
+- **Differential merge with an existing tree (`--diff`):**
+  1. Link existing ancestors in `data/people.py` to the target GEDCOM first:
+     `python3 -I tools/ged_import.py documents/tree.ged "Given Surname" --ged-id --write` (matches by Kekulé number,
+     verifies name and birth year ±1, writes `ged` and `uid`).
+  2. Export only new people (without `ged`) plus anchor people using the existing tree's names/dates, together with a
+     step-by-step merge guide (`work/diff_changes.md`):
+     `python3 -I tools/ged_export.py --diff documents/tree.ged [--with-changed] [--house-in-place]`
+     (`--with-changed` also includes existing people who gained new records or photos).
+- **Living-people privacy (mandatory prompt):** by default, living people are exported as `"Living person"` and anyone
+  deceased within 30 years as `"Protected person"` (`1 RESN privacy`, no personal details). Pass `--living` **only**
+  after explicitly asking the user and warning them about cloud-sync exposure (`reference/privacy.md`).

@@ -1,0 +1,56 @@
+---
+interface PeriodBoxItem {
+  after: string;
+  title: string;
+  slug: string;
+  paras: string[];
+}
+interface Props {
+  items: PeriodBoxItem[];
+  selector: string;
+}
+const { items = [], selector } = Astro.props;
+---
+{items.length > 0 && (
+  <>
+    <div class="period-boxes-pool" data-boxes-target={selector} hidden>
+      {items.map((b) => (
+        <aside class="period-box" data-after={b.after}>
+          <p class="period-box-kicker">Period context</p>
+          <h3>{b.title}</h3>
+          {b.paras.map((p) => <p set:html={p} />)}
+          <p class="period-box-foot">
+            <a href={`/customs/${b.slug ? `#${b.slug}` : ''}`}>More in Period customs →</a>
+          </p>
+        </aside>
+      ))}
+    </div>
+    <script is:inline>
+      (() => {
+        const pools = document.querySelectorAll('.period-boxes-pool[data-boxes-target]');
+        for (const pool of pools) {
+          const target = document.querySelector(pool.dataset.boxesTarget);
+          if (!target) {
+            pool.remove();
+            continue;
+          }
+          const h2s = new Map(
+            [...target.querySelectorAll(':scope > h2')].map((h) => [h.textContent.trim(), h]),
+          );
+          for (const aside of [...pool.querySelectorAll(':scope > .period-box')]) {
+            const h2 = h2s.get((aside.dataset.after || '').trim());
+            if (!h2) continue;
+            let anchor = h2;
+            let cur = h2.nextElementSibling;
+            while (cur && cur.tagName !== 'H2' && !cur.matches('section.footnotes, section[data-footnotes]')) {
+              anchor = cur;
+              cur = cur.nextElementSibling;
+            }
+            anchor.after(aside);
+          }
+          pool.remove();
+        }
+      })();
+    </script>
+  </>
+)}

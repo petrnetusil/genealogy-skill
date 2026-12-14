@@ -1,15 +1,109 @@
 ---
 import Base from '../layouts/Base.astro';
-import { Content } from '../generated/curiosities.md';
-import { lines, linesTitle } from '../lib/data.js';
+import PeriodBoxes from '../components/PeriodBoxes.astro';
+import { Content, getHeadings } from '../generated/curiosities.md';
+import { lines, linesTitle, linkLines, config } from '../lib/data.js';
+import { selectBoxes } from '../lib/customs.js';
+
+// Line filter (/curiosities/?line=<slug>): inferred from /person/ and /source/ links inside each ## section and its footnotes.
+const lineList = Object.values(lines).sort((a, b) => a.k - b.k);
+const linkMap = linkLines();
+const boxes = selectBoxes('curiosities', getHeadings());
 ---
 <Base title="Curiosities">
   <h1>Curiosities from the family tree</h1>
-  <p class="lead">What surprised us most while searching – the earliest ancestor, branches that meet, trades and fates.</p>
-  <div class="prose"><Content /></div>
+  <p class="lead">What surprised us most while searching – the earliest ancestor, branches that meet, trades, and fates.</p>
+  {lineList.length > 1 && (
+    <nav class="line-filter" aria-label="Curiosities by line" hidden>
+      <a class="chip" href="/curiosities/" data-line="" aria-current="page">All <span class="muted" data-count=""></span></a>
+      {lineList.map((l) => (
+        <a class="chip" href={`/curiosities/?line=${l.slug}`} data-line={l.slug}><span class="dot" style={`background:${l.color}`}></span>{l.name} <span class="muted" data-count={l.slug}></span></a>
+      ))}
+    </nav>
+  )}
+  <div class="prose curiosities"><Content /></div>
+  <PeriodBoxes items={boxes} selector=".curiosities" />
+  <p class="line-filter-empty muted" hidden>No curiosities recorded for this line yet.</p>
 
   <div class="next-step">
-    <p><strong>Dive deeper:</strong> browse the family lines, see on the map where the ancestors lived, or find anyone in the fan of all ancestors.</p>
-    <p><a class="btn" href="/lines/">{linesTitle(Object.keys(lines).length)} →</a> <a class="btn" href="/map/">Map →</a> <a class="btn" href="/fan/">Ancestor fan →</a></p>
+    <p><strong>Dive deeper:</strong> browse the family lines, see on the map where the ancestors came from, or explore the ancestor fan.</p>
+    <p>
+      {config.hasCustoms && <><a class="btn" href="/customs/">Period customs →</a>{' '}</>}
+      <a class="btn" href="/lines/">{linesTitle(Object.keys(lines).length)} →</a>{' '}
+      <a class="btn" href="/map/">Map →</a>{' '}
+      <a class="btn" href="/fan/">Ancestor fan →</a>
+    </p>
   </div>
+  <script type="application/json" id="link-lines" set:html={JSON.stringify(linkMap).replace(/</g, '\\u003c')} />
 </Base>
+
+<script>
+  const nav = document.querySelector<HTMLElement>('.line-filter');
+  const prose = document.querySelector<HTMLElement>('.curiosities');
+  if (nav && prose) {
+    const { people, records } = JSON.parse(document.getElementById('link-lines')!.textContent!) as
+      { people: Record<string, string[]>; records: Record<string, string[]> };
+    const footnotes = prose.querySelector<HTMLElement>('section[data-footnotes], section.footnotes');
+    const linesOfLinks = (el: Element) => [...el.querySelectorAll<HTMLAnchorElement>('a[href]')].flatMap((a) => {
+      const h = a.getAttribute('href') ?? '';
+      const pm = h.match(/^\/person\/([^/]+)\/?/), rm = h.match(/^\/source\/([^/]+)\/?/);
+      return pm ? people[pm[1]] ?? [] : rm ? records[rm[1]] ?? [] : [];
+    });
+    const sections: { els: HTMLElement[]; lines: Set<string>; notes: string[] }[] = [];
+    for (const el of [...prose.children] as HTMLElement[]) {
+      if (el === footnotes) break;
+      if (el.tagName === 'H2' || !sections.length) sections.push({ els: [], lines: new Set(), notes: [] });
+      sections.at(-1)!.els.push(el);
+    }
+    for (const sec of sections) {
+      for (const el of sec.els) {
+        linesOfLinks(el).forEach((r) => sec.lines.add(r));
+        el.querySelectorAll<HTMLAnchorElement>('a[data-footnote-ref]').forEach((a) => {
+          const id = (a.getAttribute('href') ?? '').slice(1);
+          sec.notes.push(id);
+          const li = id && document.getElementById(id);
+          if (li) linesOfLinks(li).forEach((r) => sec.lines.add(r));
+        });
+      }
+    }
+    const headed = sections.filter((s) => s.els[0]?.tagName === 'H2');
+    nav.querySelectorAll<HTMLElement>('[data-count]').forEach((s) => {
+      const r = s.dataset.count!;
+      const n = r ? headed.filter((sec) => sec.lines.has(r)).length : headed.length;
+      s.textContent = String(n);
+      if (r && !n) s.closest('a')!.hidden = true;
+    });
+    if (headed.length > 0 && nav.querySelectorAll('a[data-line]:not([hidden])').length > 2) nav.hidden = false;
+
+    const applyFilter = (line: string) => {
+      let n = 0;
+      const visibleNotes = new Set<string>();
+      for (const sec of sections) {
+        const show = !line || sec.els[0]?.tagName !== 'H2' || sec.lines.has(line);
+        sec.els.forEach((el) => (el.hidden = !show));
+        if (show) sec.notes.forEach((id) => visibleNotes.add(id));
+        if (show && sec.els[0]?.tagName === 'H2') n++;
+      }
+      footnotes?.querySelectorAll<HTMLLIElement>('li[id]').forEach((li) => (li.hidden = !!line && !visibleNotes.has(li.id)));
+      nav.querySelectorAll<HTMLAnchorElement>('a[data-line]').forEach((a) => {
+        if ((a.dataset.line ?? '') === line) a.setAttribute('aria-current', 'page');
+        else a.removeAttribute('aria-current');
+      });
+      const empty = document.querySelector<HTMLElement>('.line-filter-empty');
+      if (empty) empty.hidden = n > 0 || !line;
+    };
+    const fromUrl = () => {
+      const r = new URLSearchParams(location.search).get('line') ?? '';
+      return nav.querySelector(`a[data-line="${CSS.escape(r)}"]:not([hidden])`) ? r : '';
+    };
+    nav.addEventListener('click', (e) => {
+      const a = (e.target as Element).closest<HTMLAnchorElement>('a[data-line]');
+      if (!a || e.metaKey || e.ctrlKey || e.shiftKey) return;
+      e.preventDefault();
+      history.pushState(null, '', a.href);
+      applyFilter(a.dataset.line ?? '');
+    });
+    addEventListener('popstate', () => applyFilter(fromUrl()));
+    applyFilter(fromUrl());
+  }
+</script>

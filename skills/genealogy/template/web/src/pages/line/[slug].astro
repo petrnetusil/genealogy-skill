@@ -2,9 +2,13 @@
 import Base from '../../layouts/Base.astro';
 import PersonLink from '../../components/PersonLink.astro';
 import Record from '../../components/Record.astro';
-import { lines, people, hypotheses, href, genName, statusClass, lineByK, config, pageUrl } from '../../lib/data.js';
+import { lines, people, hypotheses, href, genName, statusClass, lineByK, config, pageUrl, lineDocsCount, houses, linesWords } from '../../lib/data.js';
+import { dimensions } from '../../lib/dimensions.js';
+import { lineCuriositiesCount } from '../../lib/curiosities.js';
+import { questionsForLine } from '../../lib/openQuestions.js';
+
 // paragraph of the line's story: escape HTML, then links [text](/path/) → <a>
-const md = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const md = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
   .replace(/\[([^\]]+)\]\((\/[^)\s]*)\)/g, '<a href="$2">$1</a>');
 
 export function getStaticPaths() {
@@ -14,11 +18,23 @@ const l = lines[Astro.params.slug];
 const members = l.people.map((s) => ({ ...people[s], gen: l.gens[s] }));
 const gens = [...new Set(members.map((p) => p.gen))].sort((a, b) => a - b);
 const partnerLine = lineByK[l.k ^ 1];
-// the spouse of the great-grandparent where the line starts belongs to the neighbouring line – shown in the first generation table too
+// the spouse of the line founder belongs to the neighbouring line – shown in the first generation table too
 const rootSpouse = people[l.root]?.spouse ? people[people[l.root].spouse] : null;
+// Houses of the line on historical / cadastral maps (earliest cadastral sketch or imperial imprint, else first map)
+const housesOnMaps = houses.filter((h) => h.lineSlug === l.slug).map((h) => {
+  const m = [...(h.maps ?? [])].sort((a, b) => {
+    const rank = (x) => (/sketch|skica/i.test(x.layer || '') ? 0 : /cadast|imperial|otisk/i.test(x.layer || '') ? 1 : 2);
+    return rank(a) - rank(b) || (a.year ?? 9999) - (b.year ?? 9999);
+  })[0];
+  return m ? { h, m } : null;
+}).filter(Boolean);
+const curCount = lineCuriositiesCount(l.slug);
+const docCount = lineDocsCount(l.slug);
+const qCount = questionsForLine(l.slug);
+const hasQuickLinks = curCount > 0 || docCount > 0 || qCount > 0;
 ---
 <Base title={`${l.name} line`}>
-  <p class="crumbs"><a href="/lines/">Lines</a></p>
+  <p class="crumbs" data-pagefind-ignore><a href="/lines/">Lines</a></p>
   <h1><span style={`display:inline-block;width:.8em;height:.8em;border-radius:50%;background:${l.color};margin-right:.3em`}></span>{l.name}</h1>
   <p class="lead">{l.desc}</p>
   {l.story?.length > 0 && (
@@ -28,6 +44,31 @@ const rootSpouse = people[l.root]?.spouse ? people[people[l.root].spouse] : null
       {config.hasStory && config.story?.line === l.k && <p><a class="btn" href="/stories/">{config.story?.button || 'Read the whole story'} →</a></p>}
       {l.unknown && <p class="small muted"><strong>What we do not know yet:</strong> {l.unknown}</p>}
     </section>
+  )}
+  {hasQuickLinks && (
+    <nav class="line-links" aria-label={`More about the ${l.name} line`} style={`--c:${l.color}`}>
+      {curCount > 0 && (
+        <a class="line-link" href={`/curiosities/?line=${l.slug}`}>
+          <span class="ll-icon" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></span>
+          <span class="ll-text"><strong>Curiosities</strong><span>{curCount} {curCount === 1 ? 'story' : 'stories'} about the {l.name} line</span></span>
+          <span class="ll-arrow" aria-hidden="true">→</span>
+        </a>
+      )}
+      {docCount > 0 && (
+        <a class="line-link" href={`/documents/?line=${l.slug}`}>
+          <span class="ll-icon" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M3 16l5-5 4 4 3-3 6 6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="16" cy="9" r="1.6" fill="currentColor"/></svg></span>
+          <span class="ll-text"><strong>Photos &amp; documents</strong><span>{docCount} {docCount === 1 ? 'item' : 'items'} – photos, certificates, maps</span></span>
+          <span class="ll-arrow" aria-hidden="true">→</span>
+        </a>
+      )}
+      {qCount > 0 && (
+        <a class="line-link" href={`/open-questions/?line=${l.slug}`}>
+          <span class="ll-icon" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M15 15l5.5 5.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></span>
+          <span class="ll-text"><strong>Open questions</strong><span>key questions for the family ({qCount})</span></span>
+          <span class="ll-arrow" aria-hidden="true">→</span>
+        </a>
+      )}
+    </nav>
   )}
   {config.contact?.email && (
     <section class="card">
@@ -39,15 +80,16 @@ const rootSpouse = people[l.root]?.spouse ? people[people[l.root].spouse] : null
   <p>The line starts with <PersonLink slug={l.root} /> ({people[l.root].rel}).
     {partnerLine && people[l.root].spouse && (
       <>{people[l.root].sex === 'M' ? ' His wife ' : ' Her husband '}<PersonLink slug={people[l.root].spouse} /> is the first person
-        of the neighbouring line <a href={href.line(partnerLine.slug)}>{partnerLine.name}</a>; their {people[people[l.root].child].sex === 'M' ? 'son' : 'daughter'} <PersonLink slug={people[l.root].child} />.</>
+        of the neighbouring line <a href={href.line(partnerLine.slug)}>{partnerLine.name}</a>{people[l.root].child && people[people[l.root].child] ? <>; their {people[people[l.root].child].sex === 'M' ? 'son' : 'daughter'} <PersonLink slug={people[l.root].child} /></> : ''}.</>
     )}
   </p>
-  <p class="small muted">The family tree is divided into eight lines after the eight great-grandparents – each married couple therefore belongs to two neighbouring lines.</p>
+  <p class="small muted">The family tree is divided into {linesWords.count} lines after the {linesWords.count} {linesWords.ancestors} – each married couple therefore belongs to two neighbouring lines.</p>
 
   {gens.map((g) => (
     <>
       <h2>{genName(g)}</h2>
-      <div class="table-box"><table>
+      <div class="table-box"><table class="fixed-table">
+        <colgroup><col style="width:24%" /><col style="width:8.5rem" /><col /><col style="width:11rem" /></colgroup>
         <thead><tr><th>Name</th><th>Life</th><th>Details</th><th>Status</th></tr></thead>
         <tbody>
           {members.filter((p) => p.gen === g).map((p) => (
@@ -71,6 +113,19 @@ const rootSpouse = people[l.root]?.spouse ? people[people[l.root].spouse] : null
     </>
   ))}
 
+  {housesOnMaps.length > 0 && (
+    <>
+      <h2>Houses of the line on historical maps</h2>
+      <p class="small">Ancestral homesteads on cadastral and historical maps. Open a house page for map comparisons, photos, and residents.</p>
+      <div class="docs">{housesOnMaps.map(({ h, m }) => (
+        <figure>
+          <a href={href.house(h.slug)}><img src={`/img/${m.img}.jpg`} alt={m.caption || h.title} loading="lazy" {...dimensions(m.img)} /></a>
+          <figcaption><a href={href.house(h.slug)}><strong>{h.village} no. {h.house_no}</strong></a>{m.year && ` (${m.year})`}{m.caption && ` – ${m.caption}`}</figcaption>
+        </figure>
+      ))}</div>
+    </>
+  )}
+
   {hypotheses.filter((h) => h.line === l.k).map((h) => (
     <>
       <h2>{h.title}</h2>
@@ -80,3 +135,18 @@ const rootSpouse = people[l.root]?.spouse ? people[people[l.root].spouse] : null
     </>
   ))}
 </Base>
+
+<style>
+  .line-links { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 1rem; margin: 1.75rem 0; }
+  .line-link { display: flex; align-items: center; gap: 1rem; padding: 1.05rem 1.25rem; border-radius: var(--radius); text-decoration: none;
+    background: var(--paper); border: 1px solid var(--line); border-left: 5px solid var(--c); box-shadow: var(--shadow); color: var(--ink);
+    transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease; }
+  .line-link:hover { transform: translateY(-2px); box-shadow: var(--shadow-up); border-color: var(--line-strong); border-left-color: var(--c); color: var(--ink); }
+  .ll-icon { flex: none; display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: 50%; background: var(--accent); color: #FFF8F0; }
+  .ll-text { display: grid; gap: 0.15rem; }
+  .ll-text strong { font: 600 1.15rem var(--serif); }
+  .ll-text span { font-size: 0.9rem; color: var(--soft); }
+  .ll-arrow { margin-left: auto; font-size: 1.4rem; color: var(--accent); }
+  @media (prefers-reduced-motion: reduce) { .line-link { transition: none; } .line-link:hover { transform: none; } }
+  @media print { .line-links { display: none; } }
+</style>

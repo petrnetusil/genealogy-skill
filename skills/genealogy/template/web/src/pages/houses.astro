@@ -1,0 +1,116 @@
+---
+import Base from '../layouts/Base.astro';
+import { houses, lines, villages, href } from '../lib/data.js';
+import { dimensions } from '../lib/dimensions.js';
+
+const sorted = [...houses].sort(
+  (a, b) => (b.people?.length ?? 0) - (a.people?.length ?? 0) || (a.title || a.slug).localeCompare(b.title || b.slug, 'en'),
+);
+const lineList = Object.values(lines);
+const countByLine = Object.fromEntries(lineList.map((l) => [l.slug, sorted.filter((h) => h.lineSlug === l.slug).length]));
+const filters = lineList.filter((l) => countByLine[l.slug] > 0);
+const pickThumb = (h) => {
+  const maps = h.maps ?? [];
+  const old = maps.find((m) => /^(?:cadastral|imperial|sketch|otisk|skica)_/i.test(m.layer || '')) ?? maps[0];
+  const mid = maps.find((m) => m !== old && /^(?:aerial|ortho|letecka)_/i.test(m.layer || '')) ?? maps.find((m) => m !== old);
+  return [old, mid].filter(Boolean);
+};
+const plAnc = (n) => (n === 1 ? 'ancestor' : 'ancestors');
+const plRec = (n) => (n === 1 ? 'record' : 'records');
+const hasVillages = Object.keys(villages ?? {}).length > 0;
+---
+<Base title="Ancestral houses" description="Family homesteads, cottages and houses of our ancestors on maps across time">
+  <h1>Ancestral houses</h1>
+  <p class="lead">Specific cottages, homesteads and houses where our ancestors lived – with their location on today's map, historical maps and photographs across time.</p>
+  {sorted.length === 0 ? (
+    <p class="muted">No ancestral houses have been documented yet.</p>
+  ) : (
+    <p class="small">Documented houses: {sorted.length}. Click any card to open its detail page with maps across time and residents.</p>
+  )}
+
+  {filters.length > 1 && (
+    <nav class="line-filter" aria-label="Houses by family line">
+      <a class="chip" href="/houses/" data-line="" aria-current="page">All <span class="muted">{sorted.length}</span></a>
+      {filters.map((l) => (
+        <a class="chip" href={`/houses/?line=${l.slug}`} data-line={l.slug}><span class="dot" style={`background:${l.color}`}></span>{l.name} <span class="muted">{countByLine[l.slug]}</span></a>
+      ))}
+    </nav>
+  )}
+
+  {sorted.length > 0 && (
+    <div class="houses-grid">
+      {sorted.map((h) => {
+        const thumbs = pickThumb(h);
+        return (
+          <a
+            class="card card-link house-card"
+            href={href.house(h.slug)}
+            style={`--c:${h.lineColor || 'var(--gold)'}`}
+            data-line={h.lineSlug || ''}
+          >
+            {thumbs.length > 0 && (
+              <div class="house-thumbs">
+                {thumbs.map((m) => (
+                  <div class="house-thumb">
+                    {m.year && <span class="house-yr">{m.year}</span>}
+                    <img src={`/img/${m.img}.jpg`} alt={m.caption || h.title} loading="lazy" {...dimensions(m.img)} />
+                  </div>
+                ))}
+              </div>
+            )}
+            <h3>{h.title}</h3>
+            {(h.building_type || h.building_type_hist) && (
+              <div class="house-meta-row">
+                {h.building_type}{h.building_type_hist ? `${h.building_type ? ' · ' : ''}historically: ${h.building_type_hist}` : ''}
+              </div>
+            )}
+            {h.description && <p class="small">{h.description}</p>}
+            <div class="house-foot">
+              <span>{h.address || h.village}</span>
+              <span>{h.people.length} {plAnc(h.people.length)}{h.records.length ? ` · ${h.records.length} ${plRec(h.records.length)}` : ''}</span>
+            </div>
+            <span class="more-link">Open house profile →</span>
+          </a>
+        );
+      })}
+    </div>
+  )}
+  <p class="house-filter-empty muted" hidden>No houses are documented for this line yet.</p>
+
+  <div class="next-step">
+    <p>
+      <a class="btn" href="/map/">Show houses on the map →</a>
+      {hasVillages && <a class="btn quiet" href="/villages/">Village chronicles →</a>}
+    </p>
+  </div>
+</Base>
+
+<script>
+  const applyLine = (line: string) => {
+    let n = 0;
+    document.querySelectorAll<HTMLElement>('.house-card[data-line]').forEach((card) => {
+      const show = !line || card.dataset.line === line;
+      card.hidden = !show;
+      if (show) n++;
+    });
+    document.querySelectorAll<HTMLAnchorElement>('.line-filter a').forEach((a) => {
+      if ((a.dataset.line ?? '') === line) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
+    });
+    const empty = document.querySelector<HTMLElement>('.house-filter-empty');
+    if (empty) empty.hidden = n > 0 || document.querySelectorAll('.house-card').length === 0;
+  };
+  const fromUrl = () => {
+    const line = new URLSearchParams(location.search).get('line') ?? '';
+    return document.querySelector(`.line-filter a[data-line="${CSS.escape(line)}"]`) ? line : '';
+  };
+  applyLine(fromUrl());
+  document.querySelector('.line-filter')?.addEventListener('click', (e) => {
+    const a = (e.target as Element).closest<HTMLAnchorElement>('a[data-line]');
+    if (!a || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    e.preventDefault();
+    history.pushState(null, '', a.href);
+    applyLine(a.dataset.line ?? '');
+  });
+  addEventListener('popstate', () => applyLine(fromUrl()));
+</script>

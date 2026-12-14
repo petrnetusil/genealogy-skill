@@ -1,0 +1,36 @@
+---
+// One handwritten signature (or illiterate crosses) of an ancestor: crop from the record, transcript, year, and link to the full record.
+import fs from 'node:fs';
+import path from 'node:path';
+import PersonLink from './PersonLink.astro';
+import { people, records, href } from '../lib/data.js';
+import { dimensions } from '../lib/dimensions.js';
+
+const { s, showPerson = true } = Astro.props;
+const r = records[s.record];
+const p = s.person ? people[s.person] : null;
+const isCrosses = s.kind === 'crosses';
+const hasFull = Boolean(s.img) && fs.existsSync(path.join(process.cwd(), 'public', 'full', `${s.img}.jpg`));
+const fullSrc = hasFull ? `/full/${s.img}.jpg` : `/img/${s.img}.jpg`;
+const lbTitle = [p?.name, isCrosses ? 'Three crosses' : 'Signature', s.year].filter(Boolean).join(' · ');
+---
+<figure class="signature">
+  <a
+    href={fullSrc}
+    target="_blank"
+    rel="noopener"
+    data-lb="signature"
+    data-lb-title={lbTitle}
+    data-lb-src={fullSrc}
+    data-lb-preview={`/img/${s.img}.jpg`}
+  >
+    <img src={`/img/${s.img}.jpg`} alt={`${isCrosses ? 'Crosses' : 'Signature'}: ${s.text}`} loading="lazy" {...dimensions(s.img)} />
+  </a>
+  <figcaption>
+    {showPerson && <strong class="signature-who"><PersonLink slug={s.person} /></strong>}
+    <span class="signature-year">{s.year}{isCrosses && ' · signed with crosses'}</span>
+    <span class="signature-text">“{s.text}”</span>
+    <span>{s.caption}</span>
+    {r && <a class="small" href={href.record(s.record)}>Full record →</a>}
+  </figcaption>
+</figure>

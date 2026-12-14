@@ -1,0 +1,168 @@
+---
+// Chronicle of a single village: verified historical events with sources, postcards, houses, and ancestors.
+import Base from '../../layouts/Base.astro';
+import PersonLink from '../../components/PersonLink.astro';
+import { villages, people, houseBySlug, href } from '../../lib/data.js';
+import { dimensions } from '../../lib/dimensions.js';
+
+export function getStaticPaths() {
+  return Object.keys(villages ?? {}).map((slug) => ({ params: { slug } }));
+}
+
+const { slug } = Astro.params;
+const v = villages[slug];
+const earliestYr = (p) => Number(((p.y || '') + ' ' + (p.facts || []).join(' ')).match(/1[5-9]\d\d|20\d\d/)?.[0] ?? 9999);
+const ancestors = (v.people ?? []).map((s) => people[s]).filter(Boolean).sort((a, b) => earliestYr(a) - earliestYr(b));
+const villageHouses = (v.houses ?? []).map((s) => houseBySlug[s]).filter(Boolean);
+
+// Parse source string into plain text and clickable links (external URLs by domain or "PDF", and /source/<key>/ links).
+const parts = (src) => String(src ?? '').split(/(https?:\/\/[^\s)]+|\/source\/[^/\s]+\/)/).filter(Boolean).map((t) => {
+  if (/^https?:/.test(t)) {
+    let label = t;
+    if (/\.pdf(?:$|[?#])|download\.php/i.test(t)) {
+      label = 'PDF';
+    } else {
+      try { label = new URL(t).hostname.replace(/^www\./, ''); } catch {}
+    }
+    return { text: label, url: t, ext: true };
+  }
+  if (t.startsWith('/source/')) return { text: 'record', url: t };
+  return { text: t };
+});
+
+const plEvent = (n) => (n === 1 ? 'event' : 'events');
+const plAnc = (n) => (n === 1 ? 'ancestor' : 'ancestors');
+const plRec = (n) => (n === 1 ? 'record' : 'records');
+---
+<Base title={v.name} description={`${v.name} – chronicle of an ancestral village`}>
+  <p class="crumbs" data-pagefind-ignore><a href="/villages/">Villages</a></p>
+  <div class="village-hero">
+    <div class="village-hero-txt">
+      <h1>{v.name}</h1>
+      {v.intro && <p class="lead">{v.intro}</p>}
+    </div>
+    {v.emblem?.svg && (
+      <figure class="village-emblem-hero">
+        <div class="village-emblem village-emblem-lg" aria-hidden="true">
+          <Fragment set:html={v.emblem.svg} />
+        </div>
+        {v.emblem.title && <figcaption class="small muted">{v.emblem.title}</figcaption>}
+      </figure>
+    )}
+  </div>
+
+  <h2>What happened here</h2>
+  <ol class="timeline village-timeline">
+    {v.events.map((e) => (
+      <li class="hist">
+        <span class="when">{e.from === e.to || !e.to ? e.from : `${e.from}–${e.to}`}</span>
+        <span class="what"><strong>{e.title}</strong>{e.text && <> – {e.text}</>}
+          {e.sources?.length > 0 && (
+            <span class="village-sources">Source: {e.sources.map((z, i) => <>{i > 0 && '; '}{parts(z).map((q) => (q.url ? <a href={q.url} {...(q.ext ? { target: '_blank', rel: 'noopener' } : {})}>{q.text}</a> : q.text))}</>)}</span>
+          )}
+        </span>
+      </li>
+    ))}
+  </ol>
+  <p class="small muted">{v.events.length} {plEvent(v.events.length)} – all verified in historical sources.</p>
+
+  {v.photos?.length > 0 && (
+    <>
+      <h2>Historical postcards and photographs</h2>
+      <div class="docs village-photos">
+        {v.photos.map((ph) => ph.pair ? (
+          <figure class="pair-card">
+            <div class="pair-imgs">
+              {[ph, ph.pair].map((x, idx) => (
+                <a
+                  href={x.full ? `/full/${x.img}.jpg` : `/img/${x.img}.jpg`}
+                  target="_blank"
+                  rel="noopener"
+                  class="pair-link"
+                  data-lb="doc"
+                  data-lb-title={`${v.name}${x.date ? ` (${x.date})` : ''}`}
+                  data-lb-src={x.full ? `/full/${x.img}.jpg` : `/img/${x.img}.jpg`}
+                  data-lb-preview={`/img/${x.img}.jpg`}
+                >
+                  <img src={`/img/${x.img}.jpg`} alt={x.caption || v.name} loading="lazy" {...dimensions(x.img)} />
+                  <span class="pair-tag">{idx === 0 ? 'then' : 'now'}</span>
+                </a>
+              ))}
+            </div>
+            <figcaption>
+              {ph.date && <strong>{ph.date}: </strong>}{ph.caption}
+              {ph.pair.caption && <><br /><span class="muted">{ph.pair.date && <strong>{ph.pair.date}: </strong>}{ph.pair.caption}</span></>}
+              {ph.source && <span class="house-source">Source: {ph.source}</span>}
+            </figcaption>
+          </figure>
+        ) : (
+          <figure>
+            <a
+              href={ph.full ? `/full/${ph.img}.jpg` : `/img/${ph.img}.jpg`}
+              target="_blank"
+              rel="noopener"
+              data-lb="doc"
+              data-lb-title={`${v.name}${ph.date ? ` (${ph.date})` : ''}`}
+              data-lb-src={ph.full ? `/full/${ph.img}.jpg` : `/img/${ph.img}.jpg`}
+              data-lb-preview={`/img/${ph.img}.jpg`}
+            >
+              <img src={`/img/${ph.img}.jpg`} alt={ph.caption || v.name} loading="lazy" {...dimensions(ph.img)} />
+            </a>
+            <figcaption>
+              {ph.date && <strong>{ph.date}: </strong>}{ph.caption}
+              {ph.source && <span class="house-source">Source: {ph.source}</span>}
+            </figcaption>
+          </figure>
+        ))}
+      </div>
+    </>
+  )}
+
+  {villageHouses.length > 0 && (
+    <>
+      <h2>Ancestral houses in {v.name}</h2>
+      <div class="grid2">
+        {villageHouses.map((h) => {
+          const thumb = h.maps?.find((m) => /^(?:cadastral|imperial|sketch|otisk|skica)_/i.test(m.layer || '')) ?? h.maps?.[0];
+          const np = h.people.length;
+          const nr = h.records?.length ?? 0;
+          return (
+            <a class="card card-link village-house" href={href.house(h.slug)} style={`--c:${h.lineColor || 'var(--gold)'}`}>
+              {thumb && (
+                <div class="village-house-img">
+                  {thumb.year && <span class="house-yr">{thumb.year}</span>}
+                  <img src={`/img/${thumb.img}.jpg`} alt={thumb.caption || h.title} loading="lazy" {...dimensions(thumb.img)} />
+                </div>
+              )}
+              <div class="village-house-body">
+                <h3>{h.title}</h3>
+                {(h.building_type || h.building_type_hist) && (
+                  <div class="village-house-meta">
+                    {h.building_type}{h.building_type_hist ? `${h.building_type ? ' · ' : ''}historically: ${h.building_type_hist}` : ''}
+                  </div>
+                )}
+                <div class="village-house-foot">
+                  {np} {plAnc(np)}
+                  {nr > 0 ? ` · ${nr} ${plRec(nr)}` : ''}
+                </div>
+              </div>
+            </a>
+          );
+        })}
+      </div>
+    </>
+  )}
+
+  {ancestors.length > 0 && (
+    <>
+      <h2>Our ancestors in {v.name}</h2>
+      <ul class="village-people">
+        {ancestors.map((p) => <li><PersonLink slug={p.slug} /></li>)}
+      </ul>
+    </>
+  )}
+
+  <div class="next-step">
+    <p><a class="btn" href="/villages/">All villages →</a> <a class="btn quiet" href="/map/">Map →</a></p>
+  </div>
+</Base>

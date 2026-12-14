@@ -3,8 +3,9 @@
 Read when creating a project or when a tool is missing or fails to install.
 
 ## Tools
-Check: `python3 --version` (≥ 3.9), `node --version` (≥ 20), `magick -version` (ImageMagick 7; if only version 6 with
-the command `convert` is available, the tools use it themselves outside Windows), `git --version`.
+Check: `python3 --version` (≥ 3.9), `node --version` (**≥ 22.12**, required by Astro 7), `magick -version` (ImageMagick
+7; if only version 6 with the command `convert` is available, the tools use it themselves outside Windows),
+`git --version`.
 Help install what is missing. Let the user confirm installations of system software; give interactive commands to
 the user with the prefix `!` so they run them themselves.
 - **macOS:** Homebrew `brew install python node imagemagick git`. **Older macOS (13 and below):**
@@ -54,9 +55,27 @@ Playwright (it can save screenshots and downloads into files). Without a browser
 - **Logins** (FamilySearch, library accounts) are done by the user in the Playwright window or their Chrome; the login
   usually persists for days. Before a round that needs it, check the login with one request (401 or a "Sign in"
   header = logged out, not a block) and ask the user to log in again.
-- Playwright is one browser: two helpers in different tabs switch each other's pages. For parallel work on another
-  browser-only archive use Claude in Chrome in its own tab.
-- Some archives reject the built-in browser of the Claude desktop app – the country guide says so.
+- Playwright is one browser: two helpers in different tabs switch each other's pages. Always keep Playwright to a
+  **single tab** (see `reference/browser_archives.md`). For parallel work on another browser-only archive, use real
+  Chrome (Claude in Chrome `/chrome` or Chrome DevTools MCP `--autoConnect`).
+- Some archives reject Playwright and the built-in browser of desktop apps (Radware / anti-bot) – see
+  `reference/browser_archives.md` and the country guide.
+
+## Sandbox tips & other Agent Skills clients
+- **Claude Code sandbox:** if Claude Code's sandbox blocks local website previews or Playwright UI tests, enable
+  `allowLocalBinding: true` in sandbox settings, or run browser tests (`npm test`), `npm install`, `wrangler`, and
+  network archive downloads outside the sandbox when prompted. On macOS desktop, if `claude` is not on the default
+  PATH, check `~/.local/bin/claude`.
+- **Google Antigravity & other Agent Skills clients:** the skill lives in `skills/genealogy/` (`.claude-plugin/` is
+  for Claude Code). To use it in Google Antigravity or another Agent Skills client:
+  - Point the client's skills configuration to `skills/genealogy/`.
+  - For browser-only archives (ZA Opava, AHMP, MZA, NA), connect **Chrome DevTools MCP** (`--autoConnect`, enabled via
+    `chrome://inspect/#remote-debugging` in regular Google Chrome — the user approves the connection once and solves
+    any CAPTCHA themselves) alongside Playwright MCP for FamilySearch/Hungaricana.
+  - **Network guard hook:** `tools/net_guard.py` automatically inspects both Claude Code (`Bash`/`PowerShell`/
+    `Monitor`/`WebFetch`) and Google Antigravity (`CommandLine` / `read_url_content`) PreToolUse hook payloads.
+  - **Multi-agent swarms:** in clients where swarm workers do not inherit MCP servers, run browser-based archive
+    helpers outside the swarm (or as a standalone MCP-enabled sub-agent).
 
 ## Creating the project
 1. Ask where the project should live (suggest `~/Genealogy`) and create it:

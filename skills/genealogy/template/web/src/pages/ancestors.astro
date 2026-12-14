@@ -1,9 +1,10 @@
 ---
-// "Read as a chronicle" – ancestors by generation as medallions (design "Living family chronicle").
+// "Ancestors by generation" (chronicle / table) – ancestors by generation as medallions.
 import Base from '../layouts/Base.astro';
 import Medal from '../components/Medal.astro';
 import Ornament from '../components/Ornament.astro';
 import PersonLink from '../components/PersonLink.astro';
+import ViewCards from '../components/ViewCards.astro';
 import { people, genName, earliestYear, stats, lineByK, statusClass } from '../lib/data.js';
 const list = Object.values(people).sort((a, b) => a.k - b.k);
 const gens = [...new Set(list.map((p) => p.gen))];
@@ -13,21 +14,35 @@ const span = (g) => {
 };
 const title = (g) => genName(g).replace(/^./, (c) => c.toUpperCase());
 ---
-<Base title="Chronicle of ancestors" wide>
+<Base title="Ancestors by generation" wide>
   <section class="frontis">
     <p class="kicker">All ancestors</p>
     <h1>Ancestors by generation</h1>
     <Ornament />
-    <p class="summary">{stats.ancestors} ancestors in {stats.generations} generations, the earliest from {earliestYear}. For each generation you can see how many of the possible ancestors we already know – the others we are still <a href="/open-questions/">looking for</a>.</p>
-    <div class="views">
-      <div class="seg" role="tablist" aria-label="Ancestor view">
-        <button type="button" role="tab" data-view="chronicle" aria-selected="true">Read as a chronicle</button>
-        <button type="button" role="tab" data-view="list" aria-selected="false">Overview list</button>
-      </div>
-      <a class="view-btn" href="/fan/">Ancestor fan</a>
-      <button class="view-btn" type="button" onclick="window.print()">Print</button>
+    <p class="summary">
+      {stats.ancestors > 0 ? (
+        <>
+          {stats.ancestors} ancestors in {stats.generations} generations{earliestYear < 9999 ? `, the earliest from ${earliestYear}` : ''}.
+          For each generation you can see how many of the possible ancestors we already know – the others we are still <a href="/open-questions/">looking for</a>.
+        </>
+      ) : (
+        <>No ancestors entered yet.</>
+      )}
+    </p>
+    <ViewCards current="ancestors" />
+    <p class="view-switch-label">Display ancestors as</p>
+    <div class="view-switch" role="tablist" aria-label="Ancestor view">
+      <button type="button" role="tab" data-view="chronicle" aria-selected="true">
+        <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5C6 4 9 4 12 6c3-2 6-2 9-.5V19c-3-1.5-6-1.5-9 .5-3-2-6-2-9-.5Z M12 6v13.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+        <span><strong>Read as a chronicle</strong><small>medallions by generation</small></span>
+      </button>
+      <button type="button" role="tab" data-view="list" aria-selected="false">
+        <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="4.5" cy="6" r="1.4" fill="currentColor"/><circle cx="4.5" cy="12" r="1.4" fill="currentColor"/><circle cx="4.5" cy="18" r="1.4" fill="currentColor"/></svg>
+        <span><strong>Overview table</strong><small>table with numbers and status</small></span>
+      </button>
     </div>
   </section>
+
   <div data-pane="chronicle">
   {gens.map((g) => {
     const s = span(g);
@@ -48,7 +63,8 @@ const title = (g) => genName(g).replace(/^./, (c) => c.toUpperCase());
     {gens.map((g) => (
       <>
         <h2>{g === 0 ? 'Root person' : title(g)} <span class="muted small">({list.filter((p) => p.gen === g).length} of {2 ** g})</span></h2>
-        <div class="table-box"><table>
+        <div class="table-box"><table class="fixed-table">
+          <colgroup><col style="width:4rem" /><col style="width:30%" /><col /><col style="width:10.5rem" /><col style="width:11rem" /></colgroup>
           <thead><tr><th>#</th><th>Name</th><th>Relation</th><th>Line</th><th>Status</th></tr></thead>
           <tbody>
             {list.filter((p) => p.gen === g).map((p) => (
@@ -67,9 +83,9 @@ const title = (g) => genName(g).replace(/^./, (c) => c.toUpperCase());
   </div>
 
   <script>
-    // Chronicle / list switch; the choice is remembered in the address (#list) and in the browser.
+    // Chronicle / table switch; choice is remembered in the URL hash (#list) and localStorage.
     const panes = document.querySelectorAll<HTMLElement>('[data-pane]');
-    const tabs = document.querySelectorAll<HTMLButtonElement>('.seg [data-view]');
+    const tabs = document.querySelectorAll<HTMLButtonElement>('.view-switch [data-view]');
     const show = (v: string) => {
       panes.forEach((p) => (p.hidden = p.dataset.pane !== v));
       tabs.forEach((t) => t.setAttribute('aria-selected', String(t.dataset.view === v)));
@@ -82,3 +98,28 @@ const title = (g) => genName(g).replace(/^./, (c) => c.toUpperCase());
     show(start);
   </script>
 </Base>
+
+<style>
+  .view-switch-label { margin: 2.2rem 0 0.7rem; font-size: 0.85rem; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; color: var(--gold); }
+  .view-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; max-width: 40rem; margin: 0 auto; padding: 6px;
+    border-radius: 18px; background: var(--gold-soft); border: 1px solid var(--line); }
+  .view-switch button { position: relative; display: flex; align-items: center; justify-content: center; gap: 0.8rem; min-height: 4.4rem; padding: 0.7rem 1.1rem;
+    border: 1.5px solid transparent; border-radius: 13px; background: var(--paper); color: var(--ink); cursor: pointer; text-align: left;
+    box-shadow: var(--shadow); transition: background 0.18s, color 0.18s, border-color 0.18s, box-shadow 0.18s, transform 0.18s; }
+  .view-switch button svg { flex: none; color: var(--accent); }
+  .view-switch button span { display: grid; gap: 0.1rem; }
+  .view-switch strong { font: 600 1.12rem var(--serif); }
+  .view-switch small { font: 0.85rem var(--sans); color: var(--muted); }
+  .view-switch button:hover { border-color: var(--line-strong); transform: translateY(-1px); box-shadow: var(--shadow-up); }
+  .view-switch button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+  .view-switch button[aria-selected='true'] { background: var(--accent); border-color: var(--accent); color: #FFF8F0; cursor: default; transform: none;
+    box-shadow: 0 2px 6px rgba(90, 40, 20, 0.3); }
+  .view-switch button[aria-selected='true'] svg, .view-switch button[aria-selected='true'] small { color: #F6DCCB; }
+  .view-switch button[aria-selected='true']::after { content: '✓'; position: absolute; top: 0.45rem; right: 0.7rem; font: 700 0.9rem var(--sans); color: #FFF8F0; }
+  @media (max-width: 34rem) {
+    .view-switch button { flex-direction: column; gap: 0.35rem; text-align: center; min-height: 5.6rem; padding: 0.7rem 0.5rem; }
+    .view-switch small { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { .view-switch button { transition: none; } .view-switch button:hover { transform: none; } }
+  @media print { .view-switch, .view-switch-label { display: none; } }
+</style>

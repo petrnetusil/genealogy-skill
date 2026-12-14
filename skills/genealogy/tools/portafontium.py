@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Registers of SOA Plzeň (Czech regional archive, west Bohemia) on the Porta fontium portal (portafontium.eu) without
-a browser.
+"""Registers and official books (land/ground registers, urbaria) of SOA Plzeň on Porta fontium (portafontium.eu)
+without a browser.
+Official book (/amtsbuch/) support from sarsonj/rodokmen-skill 0.12.3 (Jindřich Šaršon, MIT).
 
 Usage (from the project root `python3 -I tools/portafontium.py …`, on Windows `python -I -X utf8 tools/portafontium.py …`):
   portafontium.py parish <parish>            -> books of the parish: book | villages | years and kinds (* births,
@@ -11,23 +12,40 @@ Usage (from the project root `python3 -I tools/portafontium.py …`, on Windows 
                                                 historical names of the village; drop villages of the same name in
                                                 other parishes by the villages column)
   portafontium.py info <book>                -> description of the book (reference code, kind, cover text…) and number
-                                                of images; <book> = part of the book URL, e.g. "dolni-bela-17"
+                                                of images; <book> = part of the book URL, e.g. "dolni-bela-17";
+                                                official (land) book = archive/fonds/book from …/amtsbuch/…,
+                                                e.g. "soap-kt/am-kolinec/k05" (or the full URL) – works for all commands
   portafontium.py image <book> <image> <output.jpg> [preview] [x0,y0,x1,y1]
                                              -> the image at full resolution (IIIF, one request); "preview" = 1/4;
                                                 x0,y0,x1,y1 = crop only (fractions 0..1)
   portafontium.py link <book> <image>        -> permalink to the image (field "link" in records.json)
   portafontium.py volume <book>              -> write the volume into data/volumes.json (key pf_<book>)
+Official books (land registers, urbaria) can be found in a browser: portafontium.eu → Search → Official books
+(Place = municipality, Type of book = land register); pass the book path to the commands above.
 Image = the sequence number of the thumbnail in the portal's viewer (1, 2, 3…). Book pages are cached in work/.cache_pf/.
 Be considerate to the server: download only images you read.
 """
-import html, http.client, json, os, re, ssl, sys, time, unicodedata, urllib.error, urllib.parse, urllib.request
-if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):   # help instead of a crash
-    sys.exit(__doc__.strip())
-import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import polite  # noqa: E402 – brake against being blocked by the archive (shared request limit, tools/polite.py)
-import cache  # noqa: E402 – shared image cache (tools/cache.py): crop and preview from the stored image
+import html
+import http.client
+import json
+import os
+import re
+import ssl
+import sys
+import time
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+
 for _s in (sys.stdout, sys.stderr):   # UTF-8 output on Windows too without -X utf8 (cp1250 cannot print e.g. "→")
     if hasattr(_s, "reconfigure"):
         _s.reconfigure(encoding="utf-8", errors="replace")
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import cache  # noqa: E402 – shared image cache (tools/cache.py): crop and preview from the stored image
+import data_io  # noqa: E402 – atomic writes under file lock
+import polite  # noqa: E402 – brake against being blocked by the archive (shared request limit, tools/polite.py)
 
 BASE = "https://www.portafontium.eu"
 ARCHIV = "soap-pn"
@@ -114,16 +132,32 @@ def text(s):
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", s)).replace("\xa0", " ")).strip()
 
 
+def address(book):
+    """(book_key, portal_path): register 'dolni-bela-17' → /register/soap-pn/…,
+    official book 'soap-kt/am-kolinec/k05' (or full URL …/amtsbuch/…) → /amtsbuch/soap-kt/am-kolinec/k05."""
+    k = book.split("?")[0].split("#")[0].strip("/")
+    if "amtsbuch/" in k:
+        k = k.split("amtsbuch/", 1)[1].strip("/")
+        if k.count("/") != 2:
+            sys.exit(f'Official book address "{book}" must end with …/amtsbuch/<archive>/<fonds>/<book>.')
+    elif k.count("/") == 2 and not k.startswith(("http", "www.", "register")):
+        pass   # archive/fonds/book
+    else:
+        slug = k.split("/")[-1]
+        return slug, f"/register/{ARCHIV}/{slug}"
+    return k, f"/amtsbuch/{k}"
+
+
 def book_page(book):
-    book = book.strip("/").split("/")[-1]
+    book, url = address(book)
     os.makedirs(CACHE, exist_ok=True)
-    path = os.path.join(CACHE, book + ".html")
+    path = os.path.join(CACHE, book.replace("/", "_") + ".html")
     if os.path.exists(path):
-        return book, open(path, encoding="utf-8").read()
-    page = get(f"/register/{ARCHIV}/{book}")
+        with open(path, encoding="utf-8") as f:
+            return book, f.read()
+    page = get(url)
     if "data-iip-path" in page:   # cache only a real book page with images
-        with open(path, "w", encoding="utf-8", newline="\n") as f:
-            f.write(page)
+        data_io.atomic_write_text(path, page, encoding="utf-8", newline="\n", lock=True)
     return book, page
 
 
@@ -245,21 +279,31 @@ def shorten(s, n=300):
 def volume(book):
     book, fields, scans, _ = info(book)
     path = os.path.join(ROOT, "data", "volumes.json")
-    d = json.load(open(path, encoding="utf-8-sig")) if os.path.exists(path) else {}
-    # field labels are the portal's Czech ones: Signatura = reference code, Místo = place, Text desky = cover text, Typ = kind
-    sig = fields.get("Signatura", book)
-    desc = "; ".join(x for x in (fields.get("Místo", ""), fields.get("Text desky", "")) if x)
-    d[f"pf_{book}"] = {"archive": "SOA Plzeň – Sbírka matrik západních Čech", "portal": "Porta fontium",
-                       "title": f"{sig}, {fields.get('Typ', '')}".strip(", "), "description": desc[:300],
-                       "images": len(scans), "url": f"{BASE}/register/{ARCHIV}/{book}"}
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(d, f, ensure_ascii=False, indent=1)
-    print(f"pf_{book} ->", d[f"pf_{book}"]["title"])
+    with data_io.file_lock(path):
+        d = json.load(open(path, encoding="utf-8-sig")) if os.path.exists(path) else {}
+        if "/" in book:   # official book (/amtsbuch/): archive and fonds from the book's fields
+            key = "pf_" + book.replace("/", "_")
+            archive = " – ".join(x for x in (fields.get("Archiv", ""), fields.get("Název fondu", "")) if x)
+            sig = fields.get("Signatura – ev./ukl. j. č.", book)
+            kind = fields.get("Typ knihy", "")
+            desc = "; ".join(x for x in (fields.get("Datace", ""), fields.get("Místo", ""),
+                                         fields.get("Původní nadpis", "")) if x)
+            url = f"{BASE}/amtsbuch/{book}"
+        else:
+            key, archive = f"pf_{book}", "SOA Plzeň – Sbírka matrik západních Čech"
+            sig, kind = fields.get("Signatura", book), fields.get("Typ", "")
+            desc = "; ".join(x for x in (fields.get("Místo", ""), fields.get("Text desky", "")) if x)
+            url = f"{BASE}/register/{ARCHIV}/{book}"
+        d[key] = {"archive": archive, "portal": "Porta fontium",
+                  "title": f"{sig}, {kind}".strip(", "), "description": desc[:300],
+                  "images": len(scans), "url": url}
+        data_io.atomic_write_json(path, d, ensure_ascii=False, indent=1, trailing_newline=True, lock=True)
+    print(key, "->", d[key]["title"])
 
 
-if __name__ == "__main__":
-    a = sys.argv[1:]
-    if not a:
+def main(argv=None):
+    a = sys.argv[1:] if argv is None else argv
+    if not a or a[0] in ("-h", "--help"):
         sys.exit(__doc__)
     if a[0] == "parish" and len(a) > 1:
         books = parish(a[1])
@@ -298,3 +342,7 @@ if __name__ == "__main__":
         volume(a[1])
     else:
         sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()

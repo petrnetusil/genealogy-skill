@@ -3,7 +3,8 @@
 The core of the skill is country-neutral. Everything that depends on a country – which archive holds what, portals
 and their tools, paces and blocks, closing periods, local record types and terms – lives in one guide per country.
 Read the guide for every country the family comes from (Phase 0); for international portals (FamilySearch,
-Matricula, Arolsen, ANNO, Geneteka) see `../portals.md`.
+Matricula, Arolsen, ANNO, AKON, Commons, Europeana, DDB, MNL, Geneteka) see `../portals.md`, and for browser-based
+archive rules see `../browser_archives.md`.
 
 | Country | Guide | State |
 |---|---|---|
@@ -46,19 +47,22 @@ Most other archives are available only on written request – write into `data/a
   death inspection protocols (*Totenbeschauprotokolle*), probate files (*Verlassenschaften*), duplicates of Old Catholic
   registers.
 - Lower Austria: Franciscan cadastre (~1821) with building plots, owners and house numbers in the NÖ Landesarchiv
-  (noela.findbuch.net).
+  (noela.findbuch.net). Historical postcards across Austria and the former Habsburg Monarchy: `tools/akon.py`.
 
 **Germany**
 - **Civil registration (*Standesamt*)** from 1 Jan 1876 (Prussia 1874); older civil records in the French-ruled
   Rhineland from 1798. Church books in diocesan and regional church archives, many on Matricula (Catholic) and Archion
   (Protestant, paid).
-- Expellee records after 1945 (Heimatortskartei, Lastenausgleich) – Bundesarchiv Bayreuth (see the Czech guide,
-  Sudeten Germans).
+- Local histories, *Heimatbücher* and historical images: `tools/heimatbuch.py` (DNB), `tools/ddb.py` (Deutsche Digitale
+  Bibliothek), `tools/europeana.py`, `tools/commons.py`, plus `tools/libraries.py` for DNB table-of-contents PDFs.
+- Expellee records after 1945 (*Heimatortskartei*, *Lastenausgleich*) – Bundesarchiv Bayreuth (*Lastenausgleichsarchiv*
+  reopens for private family/house inquiries on **1 Jan 2028**; see the Czech guide, Sudeten Germans).
 
 **Poland (incl. Galicia, Upper Silesia, Těšín/Cieszyn region)**
 - **Parish registers (*metryki*)** in diocesan and state archives (AP), part of the images on Matricula, FamilySearch
   and szukajwarchiwach.gov.pl (the state archives' portal – not yet tested with the skill), index Geneteka
-  (`../portals.md`).
+  (`../portals.md`). Historical postcards/local histories for Silesia & Galicia: `tools/akon.py`, `tools/heimatbuch.py`,
+  `tools/ddb.py`.
 - **Civil registers (USC):** in the Prussian partition from 1874, uniformly from the decree of 25 Sep 1945; to the state
   archive after the closing period.
 
@@ -66,8 +70,12 @@ Most other archives are available only on written request – write into `data/a
 - **State civil registers** from 1 Oct 1895; duplicates up to 31 Dec 1980 in the county archives of the MNL, otherwise
   the registry office (*anyakönyvi hivatal*).
 - **Church registers** in church archives – each has its own periods (e.g. 90 years from opening the book). FamilySearch
-  has filmed most of them. Hungaricana and Arcanum: browser only (scripts get 403).
-- In Hungarian sources the surname comes first. Gazetteer: Helységnévtár 1877/1913.
+  has filmed most of them. Pre-1783 Protestants were often recorded in Catholic registers.
+- **Tax censuses & urbaria:** `tools/mnl.py` searches and caches MNL AdatbázisokOnline (1715, 1720, 1828 national tax
+  censuses and E 156 *Urbaria et Conscriptiones* across Hungary, Slovakia, Burgenland, Transylvania…; see `../portals.md`).
+  Hungaricana (*Úrbéri Tabellák* 1767/68) and Arcanum are browser only (scripts get 403). For Slovak cemeteries see
+  *Virtuálne cintoríny* (browser).
+- In Hungarian sources the surname comes first. Gazetteer: *Helységnévtár* 1877/1913.
 
 **Netherlands, France, Luxembourg** – civil registration from the French period (1792–1811) with ten-year indexes; good
 national indexes (OpenArchieven / WieWasWie for the Netherlands, departmental archives for France). No guide yet; the

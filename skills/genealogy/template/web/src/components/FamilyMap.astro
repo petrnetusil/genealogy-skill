@@ -1,41 +1,135 @@
 ---
-// Map of the places where the ancestors lived (Leaflet + OpenStreetMap); one dot per (place, line).
+// Map of ancestral birthplaces (Leaflet + OpenStreetMap + optional historical layers); one dot per (place, line).
 import 'leaflet/dist/leaflet.css';
 import site from '../data/site.json';
-import { lineByK, people, href } from '../lib/data.js';
+import { lineByK, people, href, config, mapPlaces, lineSide } from '../lib/data.js';
+import { isCzechMap } from '../lib/cenia50.js';
 const { height = '70vh', compact = false } = Astro.props;
 const ROOT_COLOR = '#9A3412';
+const czech = isCzechMap(config);
 const lines = Object.fromEntries(Object.values(lineByK).map((l) => [l.k, { name: l.name, color: l.color, slug: l.slug }]));
-lines[0] = { name: 'parents and grandparents', color: ROOT_COLOR, slug: null };
+lines[0] = { name: 'Parents & grandparents', color: ROOT_COLOR, slug: null };
 const names = {};
-for (const pl of site.places) for (const l of pl.lines) for (const s of l.people) names[s] = [people[s].name, people[s].years, href.person(s)];
-const payload = JSON.stringify({ places: site.places, lines, names, compact });
+for (const pl of mapPlaces) {
+  for (const l of pl.lines ?? []) {
+    for (const s of l.people ?? []) {
+      if (people[s]) names[s] = [people[s].name, people[s].years, href.person(s)];
+    }
+  }
+}
+const houses = compact
+  ? []
+  : (site.houses ?? [])
+      .filter((h) => h.lat != null && h.lon != null)
+      .map((h) => ({
+        slug: h.slug,
+        village: h.village,
+        house_no: h.house_no,
+        title: h.title || `${h.village} no. ${h.house_no}`,
+        lat: h.lat,
+        lon: h.lon,
+        addr: h.address || h.village,
+        histType: h.building_type_hist || h.building_type || '',
+        count: h.people?.length ?? 0,
+        thumb: (h.maps?.find((m) => /cadast|imperial|otisk/i.test(m.layer || '')) ?? h.maps?.[0])?.img ?? '',
+        url: href.house(h.slug),
+      }));
+const payload = JSON.stringify({ places: mapPlaces, lines, names, compact, houses, czech });
+const mapLines = Object.entries(lines).filter(([k]) => k !== '0');
+const manyLines = mapLines.length > 8;
 ---
-<div class="fmap" style={`height:${height}`} data-map={payload}></div>
-{!compact && (
-  <div class="fmap-legend">
-    {Object.entries(lines).filter(([k]) => k !== '0').map(([k, l]) => (
-      <label><input type="checkbox" data-line={k} checked /><span class="dot" style={`background:${l.color}`}></span>{l.name}</label>
+<svg class="fmap-defs" width="0" height="0" aria-hidden="true" focusable="false">
+  <defs>
+    {Object.entries(lines).map(([k, l]) => (
+      <pattern id={`fmap-hatch-${k}`} patternUnits="userSpaceOnUse" width="5" height="5" patternTransform="rotate(45)">
+        <rect width="5" height="5" fill={l.color} fill-opacity="0.32" />
+        <rect width="1.2" height="5" fill={l.color} fill-opacity="0.45" />
+      </pattern>
     ))}
-    <label><input type="checkbox" data-line="0" checked /><span class="dot" style={`background:${ROOT_COLOR}`}></span>parents and grandparents</label>
+  </defs>
+</svg>
+{!compact && (
+  <div class="fmap-bar fmap-legend" role="region" aria-label="Map layer and line filters">
+    <div class="fmap-pills">
+      {manyLines && [0, 1].filter((s) => mapLines.some(([k]) => lineSide(Number(k)) === s)).map((s) => (
+        <label class="fmap-pill">
+          <input type="checkbox" data-side-toggle={s} checked />
+          <span>{s === 0 ? "Father's side" : "Mother's side"}</span>
+        </label>
+      ))}
+      {manyLines ? (
+        <details class="fmap-lines">
+          <summary class="fmap-pill">Lines ▾</summary>
+          <div class="fmap-lines-list">
+            {mapLines.map(([k, l]) => (
+              <label class="fmap-pill">
+                <input type="checkbox" data-line={k} data-side={lineSide(Number(k))} checked />
+                <span class="dot" style={`background:${l.color}`}></span>
+                <span>{l.name}</span>
+              </label>
+            ))}
+          </div>
+        </details>
+      ) : mapLines.map(([k, l]) => (
+        <label class="fmap-pill">
+          <input type="checkbox" data-line={k} checked />
+          <span class="dot" style={`background:${l.color}`}></span>
+          <span>{l.name}</span>
+        </label>
+      ))}
+      <label class="fmap-pill">
+        <input type="checkbox" data-line="0" checked />
+        <span class="dot" style={`background:${ROOT_COLOR}`}></span>
+        <span>Parents</span>
+      </label>
+      {houses.length > 0 && (
+        <label class="fmap-pill fmap-pill-houses" title="Show verified ancestral houses">
+          <input type="checkbox" data-houses="1" />
+          <span class="house-dot" aria-hidden="true"></span>
+          <span>Houses ({houses.length})</span>
+        </label>
+      )}
+    </div>
+    <div class="fmap-actions">
+      <button type="button" class="tool-btn" data-all="1">All</button>
+      <button type="button" class="tool-btn" data-none="1">None</button>
+    </div>
   </div>
 )}
+<div class="fmap-stage">
+  <div class="fmap" style={`height:${height}`} data-map={payload}></div>
+</div>
 
 <script>
-  import L from 'leaflet';
-  // names come from the data (also from an imported GEDCOM) – into the popup and tooltip HTML only as text
+  // names come from data (including imported GEDCOM) – insert into popup/tooltip HTML only as escaped text
   const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-  for (const el of document.querySelectorAll<HTMLElement>('.fmap')) {
-    const { places, lines, names, compact } = JSON.parse(el.dataset.map!);
+  async function initMap(el: HTMLElement) {
+    if (el.dataset.mapInit) return;
+    el.dataset.mapInit = '1';
+    const { default: L } = await import('leaflet');
+    const { createMapLayers, attachCadastreHint } = await import('../lib/cenia50.js');
+    const { places, lines, names, compact, houses = [], czech = false } = JSON.parse(el.dataset.map!);
+    const BASIS: Record<string, string> = {
+      birth_uncertain: 'likely born here – uncertain',
+      marriage: 'birthplace unknown – married here',
+      residence: 'birthplace unknown – lived here',
+      death: 'birthplace unknown – died here',
+    };
     // Gesture handling: page scroll stays page scroll. Zoom with Ctrl/⌘ + wheel (or trackpad pinch),
     // on touch devices move the map with two fingers; otherwise show a short hint.
     const touch = window.matchMedia('(pointer: coarse)').matches;
     const map = L.map(el, { scrollWheelZoom: false, dragging: !touch, tap: false });
     const hint = L.DomUtil.create('div', 'fmap-hint', el);
-    hint.textContent = touch ? 'Use two fingers to move the map' : `To zoom the map, hold ${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'} and scroll`;
+    hint.textContent = touch
+      ? 'Use two fingers to move the map'
+      : `To zoom the map, hold ${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'} and scroll`;
     let hintTimer = 0;
-    const showHint = () => { hint.classList.add('on'); clearTimeout(hintTimer); hintTimer = window.setTimeout(() => hint.classList.remove('on'), 1200); };
+    const showHint = () => {
+      hint.classList.add('on');
+      clearTimeout(hintTimer);
+      hintTimer = window.setTimeout(() => hint.classList.remove('on'), 1200);
+    };
     el.addEventListener('wheel', (e) => {
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
@@ -48,61 +142,169 @@ const payload = JSON.stringify({ places: site.places, lines, names, compact });
       el.addEventListener('touchmove', (e) => { if (e.touches.length === 1) showHint(); }, { passive: true });
       el.addEventListener('touchend', () => map.dragging.disable(), { passive: true });
     }
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 18,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-    }).addTo(map);
-    const groups: Record<string, L.LayerGroup> = {};
-    const bounds: L.LatLngExpression[] = [];
+
+    const { defaultLayer, baseLayers, overlays } = createMapLayers(L, { czech });
+    defaultLayer.addTo(map);
+    if (!compact) {
+      L.control.layers(baseLayers, overlays).addTo(map);
+      attachCadastreHint(map, overlays, L);
+    }
+
+    const groups: Record<string, import('leaflet').LayerGroup> = {};
+    const bounds: import('leaflet').LatLngExpression[] = [];
+    const offsetItems: { marker: import('leaflet').CircleMarker; lat: number; lon: number; i: number; n: number }[] = [];
     for (const pl of places) {
       const n = pl.lines.length;
       pl.lines.forEach((ln: { k: number; people: string[] }, i: number) => {
-        const a = (2 * Math.PI * i) / Math.max(n, 1);
-        const d = n > 1 ? 0.006 : 0;
-        const pos: L.LatLngExpression = [pl.lat + d * Math.cos(a), pl.lon + (d * Math.sin(a)) / Math.cos((pl.lat * Math.PI) / 180)];
+        const pos: import('leaflet').LatLngExpression = [pl.lat, pl.lon];
         const line = lines[ln.k] ?? lines[0];
         const count = ln.people.length;
+        // Hatched dot = none of the people here has a confirmed birthplace (uncertain, or only marriage/residence/death)
+        const uncertain = !pl.hypothesis && count > 0 && ln.people.every((s) => pl.basis?.[s]);
         const marker = L.circleMarker(pos, {
           radius: compact ? 5 + Math.sqrt(count) * 1.6 : 7 + Math.sqrt(count) * 2.2,
           color: '#1C1917',
-          weight: 1,
-          fillColor: line.color,
+          weight: 0.5,
+          fillColor: uncertain ? `url(#fmap-hatch-${ln.k in lines ? ln.k : 0})` : line.color,
           fillOpacity: pl.hypothesis ? 0.35 : 0.9,
           dashArray: pl.hypothesis ? '3 3' : undefined,
         });
         const who = ln.people
-          .map((s) => `<a href="${esc(names[s][2])}">${esc(names[s][0])}</a>${names[s][1] ? ` <span class="y">${esc(names[s][1])}</span>` : ''}`)
+          .filter((s) => names[s])
+          .map((s) =>
+            `<a href="${esc(names[s][2])}">${esc(names[s][0])}</a>` +
+            (names[s][1] ? ` <span class="y">${esc(names[s][1])}</span>` : '') +
+            (pl.basis?.[s] ? ` <span class="y">(${esc(BASIS[pl.basis[s]] ?? 'birthplace unknown')})</span>` : ''),
+          )
           .join('<br>');
         const head = line.slug ? `<a href="/line/${esc(line.slug)}/">${esc(line.name)}</a>` : esc(line.name);
         marker.bindPopup(
           `<strong>${esc(pl.name)}</strong>${pl.years ? ` <span class="y">${pl.years[0]}–${pl.years[1]}</span>` : ''}<br>` +
             `<span class="pl" style="--c:${esc(line.color)}">${head}</span><br>` +
             (pl.hypothesis ? 'hypothesis – link not yet proven' : who),
-          { maxHeight: 260 }
+          { maxHeight: 260 },
         );
-        marker.bindTooltip(`${esc(pl.name)} · ${esc(line.name)}${count ? ` (${count})` : ''}`);
+        marker.bindTooltip(`${esc(pl.name)} · ${esc(line.name)}`);
         (groups[ln.k] ??= L.layerGroup().addTo(map)).addLayer(marker);
+        if (n > 1) offsetItems.push({ marker, lat: pl.lat, lon: pl.lon, i, n });
         bounds.push(pos);
       });
     }
+
+    const updateOffsets = () => {
+      const z = map.getZoom();
+      const rPx = compact ? 5 : 8;
+      for (const item of offsetItems) {
+        const pt = map.project([item.lat, item.lon], z);
+        const a = (2 * Math.PI * item.i) / item.n;
+        item.marker.setLatLng(map.unproject([pt.x + rPx * Math.cos(a), pt.y + rPx * Math.sin(a)], z));
+      }
+    };
+
+    const houseMarkers: Record<string, import('leaflet').Marker> = {};
+    const houseGroup = houses.length ? L.layerGroup() : null;
+    if (houseGroup) {
+      const hIcon = L.divIcon({
+        className: 'fmap-house-icon',
+        html: '<div class="fmap-house-pin"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3L2 11h3v9h6v-6h2v6h6v-9h3L12 3z"/></svg></div>',
+        iconSize: [28, 28],
+        iconAnchor: [14, 14],
+      });
+      for (const h of houses) {
+        const m = L.marker([h.lat, h.lon], { icon: hIcon, zIndexOffset: 500 });
+        const imgHtml = h.thumb ? `<img src="/img/${esc(h.thumb)}.jpg" alt="${esc(h.title)}" />` : '';
+        m.bindPopup(
+          `<div class="fmap-house-popup"><strong>${esc(h.title)}</strong><br>` +
+            `<span class="y">${esc(h.addr)}</span>` +
+            (h.histType ? `<br>Historical type: ${esc(h.histType)}` : '') +
+            imgHtml +
+            `<div>Ancestors here: ${esc(h.count)} · <a href="${esc(h.url)}">Open house page →</a></div></div>`,
+          { maxWidth: 260 },
+        );
+        m.bindTooltip(`${esc(h.village)} no. ${esc(h.house_no)}`);
+        houseGroup.addLayer(m);
+        houseMarkers[h.slug] = m;
+      }
+    }
+
     if (bounds.length) map.fitBounds(L.latLngBounds(bounds), { padding: [20, 20], maxZoom: 11 });
-    else map.setView([50.5, 10], 5);
-    el.parentElement?.querySelectorAll<HTMLInputElement>('.fmap-legend input').forEach((cb) =>
+    else map.setView([50.0, 15.0], 6);
+
+    const stage = el.closest('.fmap-stage');
+    const barAnchor = stage ?? el;
+    const bar = barAnchor.previousElementSibling?.classList.contains('fmap-legend') ? barAnchor.previousElementSibling : null;
+
+    const focusHouse = (location.hash.match(/^#house=([^&]+)/) || [])[1];
+    if (focusHouse && houseMarkers[focusHouse] && houseGroup) {
+      houseGroup.addTo(map);
+      const hcb = bar?.querySelector<HTMLInputElement>('input[data-houses]');
+      if (hcb) hcb.checked = true;
+      const m = houseMarkers[focusHouse];
+      map.setView(m.getLatLng(), 16);
+      m.openPopup();
+    }
+
+    updateOffsets();
+    map.on('zoomend', updateOffsets);
+
+    bar?.querySelectorAll<HTMLInputElement>('input').forEach((cb) =>
       cb.addEventListener('change', () => {
+        if (cb.dataset.houses) {
+          if (houseGroup) cb.checked ? houseGroup.addTo(map) : houseGroup.remove();
+          return;
+        }
+        if (cb.dataset.sideToggle !== undefined) return;
         const g = groups[cb.dataset.line!];
         if (g) cb.checked ? g.addTo(map) : g.remove();
-      })
+      }),
     );
+    bar?.querySelectorAll<HTMLInputElement>('input[data-side-toggle]').forEach((sc) =>
+      sc.addEventListener('change', () => {
+        bar.querySelectorAll<HTMLInputElement>(`input[data-side="${sc.dataset.sideToggle}"]`).forEach((cb) => {
+          cb.checked = sc.checked;
+          const g = groups[cb.dataset.line!];
+          if (g) sc.checked ? g.addTo(map) : g.remove();
+        });
+      }),
+    );
+    bar?.querySelectorAll<HTMLButtonElement>('button[data-all], button[data-none]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const on = Boolean(btn.dataset.all);
+        bar.querySelectorAll<HTMLInputElement>('input[data-side-toggle]').forEach((sc) => { sc.checked = on; });
+        bar.querySelectorAll<HTMLInputElement>('input[data-line]').forEach((cb) => {
+          cb.checked = on;
+          const g = groups[cb.dataset.line!];
+          if (g) on ? g.addTo(map) : g.remove();
+        });
+      }),
+    );
+  }
+
+  for (const el of document.querySelectorAll<HTMLElement>('.fmap')) {
+    const { compact } = JSON.parse(el.dataset.map!);
+    if (compact && 'IntersectionObserver' in window) {
+      const io = new IntersectionObserver((entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          io.disconnect();
+          initMap(el);
+        }
+      }, { rootMargin: '300px' });
+      io.observe(el);
+    } else {
+      initMap(el);
+    }
   }
 </script>
 
 <style is:global>
   .fmap { width: 100%; border: 1px solid var(--line); border-radius: 12px; z-index: 0; }
+  .fmap-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
   .fmap-hint { position: absolute; inset: 0; z-index: 1001; display: grid; place-items: center; background: rgba(0, 0, 0, 0.45); color: #fff;
     font: 600 1.05rem system-ui, sans-serif; text-align: center; padding: 1rem; pointer-events: none; opacity: 0; transition: opacity 0.25s; }
   .fmap-hint.on { opacity: 1; }
   .fmap-legend { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; margin: 0.6rem 0; font-size: 0.9rem; }
-  .fmap-legend label { display: inline-flex; align-items: center; gap: 0.35rem; cursor: pointer; }
+  .fmap-legend label { display: inline-flex; align-items: center; gap: 0.35rem; cursor: pointer; min-height: 2rem; }
+  .fmap-legend input { width: 1.25rem; height: 1.25rem; margin: 0; accent-color: var(--accent); }
   .fmap-legend .dot { width: 0.8rem; height: 0.8rem; border-radius: 50%; border: 1px solid #1C1917; }
   .leaflet-popup-content { font-size: 0.85rem; line-height: 1.4; }
   .leaflet-popup-content .y { color: #44403C; }

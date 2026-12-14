@@ -1,0 +1,46 @@
+---
+import Base from '../layouts/Base.astro';
+import Ornament from '../components/Ornament.astro';
+import { config } from '../lib/data.js';
+import { Content, frontmatter, getHeadings } from '../generated/customs.md';
+
+const fm = frontmatter ?? {};
+const headings = (getHeadings?.() ?? []).filter((h) => h.depth === 2 && h.slug !== 'footnote-label');
+const hasContent = Boolean(config.hasCustoms || headings.length > 0);
+---
+<Base title={fm.title || 'Period customs'} description={fm.lead || 'Historical customs and everyday life of our ancestors'}>
+  <section class="frontis">
+    <p class="kicker">How our ancestors lived</p>
+    <h1>{fm.title || 'Period customs'}</h1>
+    <Ornament />
+    {fm.lead && <p class="summary">{fm.lead}</p>}
+  </section>
+
+  {headings.length > 0 && (
+    <nav class="chips customs-nav" aria-label="Chapters on period customs">
+      {headings.map((h) => (
+        <a class="chip" href={`#${h.slug}`}>{h.text}</a>
+      ))}
+    </nav>
+  )}
+
+  {hasContent ? (
+    <div class="prose customs"><Content /></div>
+  ) : (
+    <p class="muted">No period customs guide has been added yet.</p>
+  )}
+
+  <div class="next-step">
+    <p><strong>Continue reading:</strong> explore the family story, specific fates in curiosities, or numbers from the registers.</p>
+    <p>
+      {config.hasStory && <a class="btn" href="/stories/">{config.story?.menu || 'Family story'} →</a>}
+      <a class="btn" href="/curiosities/">Curiosities →</a>
+      <a class="btn" href="/statistics/">Statistics →</a>
+    </p>
+  </div>
+</Base>
+
+<style>
+  .customs-nav { margin: 0.4rem 0 1.4rem; }
+  .customs h2 { scroll-margin-top: 4.5rem; }
+</style>

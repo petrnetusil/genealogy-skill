@@ -2,42 +2,71 @@
 //
 // ——— Contract: what the web reads (keep in sync with tools/export_web.py) ———
 // web/src/data/site.json
-//   config       data/website.json without `gate`: title, description, footer, contact {name, email},
+//   config       data/website.json without `gate` and `ai_models`: title, description, footer, contact {name, email},
 //                home {heading, paragraphs[], photo, photo_caption}, story {menu, line, button},
 //                home_curiosities [{title, text}], portraits {personSlug: imageKey}, cloudflare {domain},
-//                gate.open is not exported; country / region (optional, default region for the history timeline,
-//                see lib/events.js),
-//                hasStory (derived: data/story.md exists)
+//                country / region / map_layers (optional), custom_boxes (optional),
+//                hasStory (derived: data/story.md exists), hasCustoms (derived: data/customs.md exists)
 //   root         slug of person 1;   aliases {kekule: slug} (SAME – an ancestor appearing more than once)
-//   people       {slug: {k, slug, name, y, years, st, status, gen, sex ('M'|'F'), rel, line, lineSlug, facts[],
-//                 note, summary, records[], father, mother, fatherUnknown, motherUnknown, child, spouse,
-//                 family, ownFamily, path[], side[{name, text, records[], sex?}], docs[{img, caption}],
-//                 memories[{kind: 'anecdote'|'curiosity'|'memory', text, source}], children[],
-//                 also[{k, rel, line, child}]}}
-//                 `status` (label of st), `rel` (relation to person 1) and `years` (short span) are English
-//                 display strings produced by the exporter.
+//   redirects    {oldSlug: newSlug} (optional: frozen-slug redirects from data/slugs.json)
+//   people       {slug: {k, slug, name, y, years, st, status, gen, sex ('M'|'F'|'X'), rel, line, lineSlug, facts[],
+//                 deathCause, note, summary, summarySources[], occupation, withoutRecord, records[], mentions[],
+//                 father, mother, fatherUnknown, motherUnknown, child, spouse, family, ownFamily, path[],
+//                 side[{name, text, records[], sex?}], sib[{name, year, sex, text}], docs[{img, caption}],
+//                 signatures[{img, record, year, kind, text, caption}],
+//                 memories[{kind: 'anecdote'|'curiosity'|'memory', text, source}],
+//                 children[], rootChildren?[{name, y, sex}], houses?[], villages?[], also[{k, rel, line, child}]}}
 //   families     {id: {id, father, mother, fatherUnknown, child, children[], marriage[], records[], line, gen, side[]}}
-//                 id = "<father-slug>-and-<mother-slug>" (or "<slug>-family" when one parent is unknown)
-//   records      [{key, kind ('B'|'M'|'D'|'C'|'O'), kindName, date, title, summary, scan, archive, volume, vdesc,
-//                 portal, url, img (crop exists), full (full-res crop exists), readBy, checkedBy[], boxes[[x0,y0,x1,y1]],
-//                 orig, translation, people[]}]
+//   records      [{key, kind ('B'|'M'|'D'|'I'|'C'|'U'|'O'), kindName, date, title, summary, scan, archive, volume,
+//                 vdesc, portal, url, img, full, readBy, checkedBy[], boxes[[x0,y0,x1,y1]], orig, translation, people[]}]
 //   lines        {slug: {k, slug, name, desc, color, story[], unknown, root, people[], gens {slug: generation}}}
 //   places       [{name, lat, lon, lines[{k, people[]}], years [min, max] | null, hypothesis}]
-//   issues       [{title, text}]   text starts with "Resolved:" (hidden), "Hypothesis:" or "Open:"
+//   mapPlaces    [{name, lat, lon, lines[{k, people[]}], years [min, max] | null, hypothesis, basis {slug: basis}}]
+//   villages     {slug: {name, intro, emblem?, events[], people[], photos[], houses?[]}}
+//   houses       [{slug, village, house_no, alt_house_no[], title, side, line, building_type, building_type_hist,
+//                 standing_today, lat, lon, address, description, architectural_note, villageSlug, lineSlug,
+//                 lineColor, people[], records[], photos[], maps[], overlayMaps[]}]
+//   signatures   [{img, person, record, year, kind, text, caption}]
+//   family_questions  {callout?, sides?}
+//   issues       [{title, text, people[]}]   text starts with "Resolved:" (hidden), "Hypothesis:" or "Open:"
 //   stats        {ancestors, documented, records, generations}
 //   hypotheses   [{line, title, text, items[{name, text}], records[]}]
-//   docs         [{img, caption, kind, date, people[]}]   kind: certificate | photo | map | register_copy |
-//                 document | screenshot | other
-// web/src/generated/   log.md, questions.md, offline_sources.md, curiosities.md, story.md (frontmatter title, lead),
-//                      fan.svg, fan_hrefs.json
-// web/public/img/<key>.jpg (web-size crops), web/public/full/<key>.jpg (full resolution), web/public/login.html
+//   docs         [{img, caption, kind, date, source, full, people[]}]
+// web/src/generated/   log.md, questions.md, offline_sources.md, curiosities.md, customs.md, story.md, fan.svg, fan_hrefs.json
+// web/public/img/<key>.jpg (web-size crops), web/public/full/<key>.jpg (full resolution), web/public/fan-preview.svg, web/public/login.html
 // web/src/news.json    [{version, date, title, points[], people[{k, new, records[]}]}]
 import site from '../data/site.json';
+import { milestonesFromFacts } from './milestones.js';
 
 export const { people, families, lines, stats, issues, hypotheses, docs, config } = site;
+export const houses = site.houses ?? [];
+export const houseBySlug = Object.fromEntries(houses.map((h) => [h.slug, h]));
+export const villages = site.villages ?? {};
+export const signatures = site.signatures ?? [];
+export const redirects = site.redirects ?? {};
+export const mapPlaces = site.mapPlaces ?? site.places ?? [];
+
 /** Number of family lines as words for headings ("Eight family lines"). */
-export const linesTitle = (n) => (['No family lines', 'One family line', 'Two family lines', 'Three family lines', 'Four family lines',
-  'Five family lines', 'Six family lines', 'Seven family lines', 'Eight family lines'][n] ?? `${n} family lines`);
+export const linesTitle = (n) => (
+  ['No family lines', 'One family line', 'Two family lines', 'Three family lines', 'Four family lines',
+    'Five family lines', 'Six family lines', 'Seven family lines', 'Eight family lines'][n]
+  ?? { 16: 'Sixteen family lines' }[n]
+  ?? `${n} family lines`
+);
+
+// Lines sit at one generation (typically 3 = great-grandparents 8–15, or 4 = great-great-grandparents 16–31).
+const _lineKeys = Object.values(site.lines ?? {}).map((l) => l.k);
+/** Generation of the family lines: 3 = great-grandparents (8–15), 4 = great-great-grandparents (16–31). */
+export const lineGen = _lineKeys.length ? Math.floor(Math.log2(Math.min(..._lineKeys))) : 3;
+/** Side of a line: 0 = father's side, 1 = mother's side (the bit directly under the root person). */
+export const lineSide = (k) => (k >> (Math.floor(Math.log2(k)) - 1)) & 1;
+/** Words describing the family lines at their generation (count, ancestors, parents). */
+export const linesWords = {
+  count: { 3: 'eight', 4: 'sixteen' }[lineGen] ?? String(2 ** lineGen),
+  ancestors: { 3: 'great-grandparents', 4: 'great-great-grandparents' }[lineGen] ?? `ancestors in generation ${lineGen}`,
+  parents: { 3: 'grandparents', 4: 'great-grandparents' }[lineGen] ?? `ancestors in generation ${lineGen - 1}`,
+};
+
 export const root = people[site.root];
 export const records = Object.fromEntries(site.records.map((r) => [r.key, r]));
 export const recordList = site.records;
@@ -52,6 +81,8 @@ export const href = {
   family: (id) => `/family/${id}/`,
   line: (slug) => `/line/${slug}/`,
   record: (key) => `/source/${key}/`,
+  village: (slug) => `/villages/${slug}/`,
+  house: (slug) => `/house/${slug}/`,
 };
 
 // ——— dates ———
@@ -121,7 +152,7 @@ export const initials = (name = '') => {
   const w = name.replace(/\([^)]*\)/g, '').split(/\s+/).filter((x) => /^\p{Lu}/u.test(x));
   return ((w[0]?.[0] ?? '') + (w.length > 1 ? w[w.length - 1][0] : '')) || '?';
 };
-// Lower-case words at the start of a fact that are not the person's own occupation.
+// Lower-case words at the start of a fact that are not the person's own occupation (fallback for v0.1.0 projects without `occ`).
 const NOT_OCC = /^(son|daughter|widow|widower|godparent|godfather|godmother|witness|perhaps|probably|possibly|c\.|lived|living|family|record|according|student|resident|born|baptised|baptized|married|died|buried|same person|see|née|nee|also|from|in|at|of)\b/;
 /** Parse a person's facts: birth, marriages, death, occupation, place and dated milestones. */
 export function life(p) {
@@ -149,17 +180,17 @@ export function life(p) {
   const ageText = age && age >= 1 && (stated || (dy && by)) ? `lived to ${ageExact ? '' : 'about '}${age}` : '';
   const placeOf = (t) => t.replace(/^[*†×]\s*/, '').replace(FACT_DATE_RE, '').split(/,|\s\(|\sno\.|\s–/)[0].trim();
   const place = placeOf(birth);
-  const occ = rest.map((x) => x.match(/^(\p{Ll}[\p{Ll}' -]{2,30}?)(?=\s(?:in|at|on|of|from|near|for)\s|\s\(|,|;|$)/u)?.[1])
-    .filter((x) => x && !NOT_OCC.test(x)).pop();
-  const milestones = rest.map((x) => ({ text: x, year: Number((x.match(/\((\d{4})\)\s*$/) || [])[1]) || null })).filter((m) => m.year);
-  const other = rest.filter((x) => !/\(\d{4}\)\s*$/.test(x));
-  return { birth, death, marriages, by, dy, age, ageText, place, occ: occ || '', milestones, other };
+  // Explicit `occ` field in people.py takes precedence; fall back to fact-text heuristic for v0.1.0 compatibility.
+  const occ = p.occupation || rest.map((x) => x.match(/^(\p{Ll}[\p{Ll}' -]{2,30}?)(?=\s(?:in|at|on|of|from|near|for)\s|\s\(|,|;|$)/u)?.[1])
+    .filter((x) => x && !NOT_OCC.test(x)).pop() || '';
+  const { milestones, other } = milestonesFromFacts(rest);
+  return { birth, death, marriages, by, dy, age, ageText, place, occ, milestones, other };
 }
 /** "1787–1878" → "* 1787 · † 1878" for medallions. */
 export const lifeSpan = (p) => {
   const y = (p.years || '').trim();
   if (!y) return '';
-  if (/^[*†]/.test(y) || /^(?:~|≈|c\.|ca\.|abt|about\b|before\b|after\b|between\b|lived\b)/i.test(y)) return y;
+  if (/^[*†]/.test(y) || /^(?:~|≈|c\.|ca\.|abt|about\b|before\b|after\b|between\b|lived\b|alive\b)/i.test(y)) return y;
   const [a, b] = y.split('–').map((s) => s.trim());
   if (b === undefined) return y;
   return [a && `* ${a}`, b && `† ${b}`].filter(Boolean).join(' · ');
@@ -178,6 +209,36 @@ export const marriageYear = (k) => {
 /** Portrait of a person, if assigned in data/website.json → portraits: { slug: image }. */
 export const portrait = (p) => config.portraits?.[p.slug] ?? null;
 /** Earliest year in the family tree (for the chronicle intro). */
-export const earliestYear = Math.min(...Object.values(people).map((p) => yearOf(p.years || '') ?? 9999));
+export const earliestYear = Math.min(9999, ...Object.values(people).map((p) => yearOf(p.years || '') ?? 9999));
 /** Public address of a page for e-mails ("https://domain/person/x/"), or just the path without a domain. */
 export const pageUrl = (path) => (config.cloudflare?.domain ? `https://${config.cloudflare.domain}${path}` : path);
+
+// ——— Line membership for documents and text links (adapted MIT from mplisek/rodokmen-skill 0.10.2-fork.2) ———
+const lineRoots = Object.values(lines).map((l) => ({
+  slug: l.slug,
+  k: Number(people[l.root]?.k),
+  gen: Number(people[l.root]?.gen),
+}));
+export const personLines = (slug) => {
+  const p = people[slug];
+  if (!p) return [];
+  if (p.lineSlug) return [p.lineSlug];
+  const k = Number(p.k), gen = Number(p.gen);
+  if (!k) return [];
+  return lineRoots.filter((r) => r.gen >= gen && Math.floor(r.k / 2 ** (r.gen - gen)) === k).map((r) => r.slug);
+};
+export const docLines = (d) => {
+  const s = new Set((d.people ?? []).flatMap(personLines));
+  return s.size >= lineRoots.length ? [] : [...s];
+};
+/** Number of documents associated with a line (for /documents/?line= filter and link from /line/[slug]/). */
+export const lineDocsCount = (slug) => docs.filter((d) => docLines(d).includes(slug)).length;
+
+/** Line map for `/person/<slug>/` and `/source/<key>/` links inside markdown chapters (e.g. /curiosities/). */
+export const linkLines = () => {
+  const personMap = Object.fromEntries(Object.keys(people).map((s) => [s, personLines(s)]).filter(([, r]) => r.length));
+  const recordMap = Object.fromEntries(
+    recordList.map((r) => [r.key, [...new Set((r.people ?? []).flatMap(personLines))]]).filter(([, r]) => r.length),
+  );
+  return { people: personMap, records: recordMap };
+};

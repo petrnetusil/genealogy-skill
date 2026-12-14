@@ -1,13 +1,17 @@
 ---
 import { records, href } from '../lib/data.js';
 import PersonLink from './PersonLink.astro';
+import { dimensions } from '../lib/dimensions.js';
+
 const { id, showPeople = false, exclude, open = false } = Astro.props;
 const r = records[id];
+const meta = r ? `${r.date} · ${r.archive && r.volume ? r.volume : r.vdesc} · image ${r.scan}` : '';
+const fullSrc = r ? (r.full ? `/full/${r.key}.jpg` : `/img/${r.key}.jpg`) : '';
 ---
 {r && (
   <article class="rec">
     <div>
-      <div class="meta"><span class="kind">{r.kindName}</span>{r.date} · {r.archive && r.volume ? r.volume : r.vdesc} · image {r.scan}</div>
+      <div class="meta"><span class="kind">{r.kindName}</span>{meta}</div>
       <div class="title"><a href={href.record(r.key)}>{r.title}</a></div>
       <div class="small">{r.summary}</div>
       {showPeople && r.people.filter((s) => s !== exclude).length > 0 && (
@@ -15,9 +19,23 @@ const r = records[id];
       )}
     </div>
     {r.img && (
-      <a class="scan" href={r.full ? `/full/${r.key}.jpg` : `/img/${r.key}.jpg`} target="_blank" rel="noopener">
+      <a
+        class="scan"
+        href={fullSrc}
+        target="_blank"
+        rel="noopener"
+        data-lb="record"
+        data-lb-title={r.title}
+        data-lb-meta={meta}
+        data-lb-src={fullSrc}
+        data-lb-preview={`/img/${r.key}.jpg`}
+        data-lb-boxes={!r.full && r.boxes?.length ? JSON.stringify(r.boxes) : ''}
+        data-lb-detail={href.record(r.key)}
+        data-lb-portal={r.url || ''}
+        data-lb-portal-name={r.portal || ''}
+      >
         <span class="hl-wrap">
-          <img src={`/img/${r.key}.jpg`} alt={`Crop of the record: ${r.title}`} loading="lazy" />
+          <img src={`/img/${r.key}.jpg`} alt={`Crop of the record: ${r.title}`} loading="lazy" {...dimensions(r.key)} />
           {r.boxes.map(([x0, y0, x1, y1]) => <span class="hl" style={`left:${x0 * 100}%;top:${y0 * 100}%;width:${(x1 - x0) * 100}%;height:${(y1 - y0) * 100}%`}></span>)}
         </span>
       </a>

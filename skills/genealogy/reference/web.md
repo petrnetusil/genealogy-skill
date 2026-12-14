@@ -1,27 +1,44 @@
 # Family website – building, settings, publishing
 
-The website is static (Astro + Pagefind search) and takes its data from `data/` via `tools/export_web.py`.
-UI language is English; all texts written by you (titles, stories, summaries, captions, curiosities) are in the
-family's language.
-Pages: home (teaser, statistics, curiosities, map, lines, fan), story/stories (`/stories`), curiosities
-(`/curiosities`), lines (`/lines`) and each line (`/line/<slug>`), map (`/map`, OpenStreetMap), full-screen fan
-chart with search (`/fan`), list of ancestors (`/ancestors`), records (`/records`) and each source with crop, frame,
-transcription, translation and "Read by / Checked by" (`/source/<key>`), person page with summary, timeline,
-memories and collapsible research notes (`/person/<slug>`), families (`/family/<id>`), "How are we related?"
-(`/relationship`), statistics (`/statistics`), documents and photos (`/documents`), open questions
-(`/open-questions`), research log (`/log`), what's new (`/news`), search (`/search`).
+The website is static (Astro 7 + Pagefind search, requires **Node ≥ 22.12**) and takes its data from `data/` via
+`tools/export_web.py`. UI language is English; all texts written by you (titles, stories, summaries, captions,
+curiosities) are in the family's language. Fonts (`Lora` and `Plus Jakarta Sans`) are **self-hosted via Fontsource**
+(zero external Google Fonts requests for privacy), sized in `rem` with `<meta name="text-scale" content="scale">`,
+a skip link, and build-time JPEG dimensions (`lib/dimensions.js`) to prevent layout shift.
+
+**Pages:**
+- Core: home (teaser, `/fan-preview.svg`, statistics, curiosities, birthplace map, lines), story/stories (`/stories`),
+  curiosities (`/curiosities`), lines (`/lines`, `/line/<slug>`), birthplace map (`/map`, universal OSM + Esri World
+  Imagery; Czech CENIA 1953 + ČÚZK cadastral WMS automatically enabled when `country: "Czechia"` or `map_layers`
+  includes `"cz"`, hatched uncertain markers, optional Houses layer), full-screen fan chart with search and smooth
+  overscan/LOD (`/fan`), timeline & family metro map (`/timeline`, `?view=metro`, contemporary "Who could they have
+  met?" filter), list of ancestors (`/ancestors` – chronicle/table switcher), records (`/records`, `/source/<key>` with
+  progressive `/img/` → `/full/<key>.jpg` Lightbox, side-by-side transcript, red frame, "Read by / Checked by"), person
+  page (`/person/<slug>` – unified Story & Memories with footnotes, collapsible Research notes, timeline milestones,
+  houses, village chronicle links, signatures, `rootChildren` on person 1), families (`/family/<id>`), "How are we
+  related?" (`/relationship`), statistics (`/statistics` – death causes, wedding months, spouse age gap, marriage
+  distance, parent age, occupations by century), documents and photos (`/documents`), open questions (`/open-questions`
+  – `family_questions.json` or automatic fallback to `ISSUES` + `offline_sources.md`), research log (`/log`), what's
+  new (`/news`), custom Pagefind search (`/search` with portraits/monograms and `kind` filter chips).
+- Optional (automatically hidden from the `More ▾` navigation menu when their data file is absent or empty): ancestral
+  houses (`/houses`, `/house/<slug>` with dual-map opacity comparator when maps share matching `extent`), village
+  chronicles (`/villages`, `/villages/<slug>`), period customs (`/customs` + contextual PeriodBoxes in stories and
+  curiosities), and ancestor signatures (`/signatures`).
 
 ## Commands (in the `web/` folder)
 | command | what it does |
 |---|---|
-| `npm install` | once at the beginning (downloads libraries, ~1 minute) |
+| `npm install` | once at the beginning (downloads libraries, ~1 minute; Node ≥ 22.12) |
 | `npm run data` | converts the data for the website (always after data changes; `scripts/data.mjs` finds a working Python 3 itself) |
-| `npm run build` | builds the website into `dist/` |
+| `npm run build` | builds the website into `dist/` and builds the Pagefind search index |
 | `npm run preview` | data + build + preview at http://localhost:4321 (Ctrl+C stops it) |
 | `npm run dev` | development mode when changing the design |
+| `npm run test:data` | fast offline data, synthetic, and Cloudflare Worker unit tests |
+| `npm test` | full test suite including Playwright desktop/mobile UI and fan-chart tests |
 | `npm run deploy-cloudflare` | data + build + upload to Cloudflare (default) + check |
 | `npm run deploy` | data + build + upload to Netlify + check |
-| `npm run verify` | check the deployed website without logging in (family question × Netlify team protection / Cloudflare page) |
+| `npm run prepare-apache` | data (`--deploy`) + build + copies `apache.htaccess` into `dist/.htaccess` for Apache hosting |
+| `npm run verify` | check the deployed website without logging in (use `npm run verify -- --url https://…` for custom/Apache hosts) |
 
 Run the preview in the background and send the user the link. Check the look yourself (screenshot via the browser,
 if available).
@@ -33,7 +50,7 @@ if available).
  "description": "Description for search engines and sharing (the website is noindex anyway).",
  "footer": "Researched in the digitised registers of …",
  "contact": {"name": "Peter", "email": "peter@example.org"},
- "gate": {"intro": "This website is for the family only.", "question": "What was the name of grandma's dog in Holice?", "answer": "Rex"},
+ "gate": {"intro": "This website is for the family only.", "question": "What was the name of grandma's dog in Holice?", "answer": ["Rex", "Rexik"]},
  "home": {"heading": "An enticing heading", "paragraphs": ["2–3 sentences that grip"], "photo": "image_key_in_crops", "photo_caption": "…"},
  "story": {"menu": "The story of the Nováks", "line": 8, "button": "Read the story of the Nováks"},
  "home_curiosities": [{"heading": "The oldest ancestor", "text": "Blacksmith Jan, c. 1825."}],
@@ -41,18 +58,20 @@ if available).
  "portraits": {"jan-novak-1890": "photo_jan_novak_1930"},
  "cloudflare": {"subdomain": "novak-family"},
  "country": "Czechia",
- "ai_models": {"Opus": "Claude Opus 5.5", "Fable": "Claude Fable 5.2"}
+ "ai_models": {"Opus": "Claude Opus 5.5", "Fable": "Claude Fable 5.2", "Neon": "Gemini 4 Neon", "Carbon": "Gemini 4 Carbon"}
 }
 ```
 - `contact.name` is shown in the sentence "Do you know more about …? Write to <name>" on each person's page.
-- **Gate:** a question only the family knows the answer to (not easy to find on social networks). The answer is
-  compared without diacritics and case and must contain Latin letters or digits (Cyrillic and symbols only do not
-  work). Only its fingerprint (SHA-256) is stored on the server and in the browser cookie, never the answer itself.
-  A short or common answer (a name, a village) can still be guessed from the fingerprint by trying, so the user must
-  not use it as a password elsewhere. Without an answer the deploy (`npm run deploy-cloudflare`, `deploy`,
-  `deploy-caprover`) ends with an error; an open website only explicitly via `"open": true` in `gate`.
-  It is light protection against random visitors, not bank-grade security – sensitive things do not belong on the
-  website.
+- **Gate:** a question only the family knows the answer to (not easy to find on social networks). `gate.answer` accepts
+  either a single string (`"Rex"`) or a **list of accepted answers** (`["Rex", "Rexik"]`) across all four hosting
+  targets (Cloudflare, Netlify, nginx, Apache). Answers are compared without diacritics and case and must contain Latin
+  letters or digits (Cyrillic and symbols only do not work). Only their SHA-256 hashes are written into the gate
+  config, never the plaintext answer. Without an answer, deploy exports (`npm run data -- --deploy`) stop with an
+  error; an open website requires `"open": true` explicitly. It is light protection against random visitors, not
+  bank-grade security – sensitive things do not belong on the website.
+- **Stable URLs & redirects (`data/slugs.json`):** `export_web.py` freezes each person's slug per Cloudflare worker
+  name in `data/slugs.json` and records old→new entries in `_redirects` whenever a slug changes, so Astro generates
+  redirect pages automatically and relatives' bookmarks never break.
 - `home.photo` = key of an image in `crops/` (save it via `crop.py`). `portraits` maps a person's slug to an image key
   (the medallion on the person's page).
 - `story`: `menu` and `button` named after the main line, `line` = line number (8–15). Without `home` the home page
@@ -76,8 +95,11 @@ if available).
               "New photos from aunt Maria's album.", "The story of the Nováks has a new first chapter."]}
   ```
   `version` = previous + 1, `date` from the `date` command, `points` in plain words for the family (no image numbers,
-  no "round"). `python3 -I tools/news_people.py` adds `people` (`{"k": number, "new": true/false, "records": [keys]}`)
-  by comparing the data with the previous version (state in `data/news_state.json`); `deploy_all.sh` runs it itself.
+  no "round"). Generate a deterministic branch-tagged draft of what changed since the last news entry with
+  `python3 -I tools/prepare_news.py [--format json|md]`, then polish the wording for relatives.
+  `python3 -I tools/news_people.py` fills in `people` (`{"k": number, "new": true/false, "records": [keys]}`) by
+  comparing the data with the previous version (state in `data/news_state.json`, compactable to incremental deltas with
+  `python3 -I tools/news_people.py --compact`); `deploy_all.sh` runs it itself.
 - If the user wants fewer entries, older versions can be merged into one (keep a backup of the old `news.json` in `work/`).
 
 ## Site variants (optional)
@@ -139,8 +161,14 @@ until midnight UTC).
    30 minutes (elsewhere, e.g. a phone on mobile data, the site already works). Tell the user so they do not worry.
 5. Check yourself in a private window: family question, after the right answer the website.
    The gate (`web/cloudflare/worker.js`) and `web/wrangler.jsonc` are generated by the export – do not edit by hand.
-   The gate must run before every file (`run_worker_first`), otherwise pages and photos could be downloaded without
-   logging in.
+   The gate runs before every file (`run_worker_first`) and includes hardened security headers and login handling:
+   - `POST /login` with CSRF `Origin` check, per-IP rate limiting (`10 attempts/min` via Cloudflare `ratelimits`), and
+     an `HttpOnly` HMAC-SHA256 session cookie (per-site secret stored locally in gitignored `work/.worker_secrets.json`,
+     with silent migration from legacy cookies).
+   - Security headers: Content-Security-Policy (allowing Pagefind `wasm-unsafe-eval` and map tiles), HSTS,
+     `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
+     `Permissions-Policy`, and `Cross-Origin-Opener-Policy`.
+   - `workers_dev` is enabled automatically when no custom `domain` is set in `website.json` → `cloudflare`.
 Further updates = just `npm run deploy-cloudflare` (or `bash tools/deploy_all.sh` with variants).
 
 **Traps:**
@@ -195,6 +223,20 @@ The project has `.claude/launch.json` – the website preview in Claude desktop 
 is `npm.cmd`), try in `launch.json` `"runtimeExecutable": "node"` and
 `"runtimeArgs": ["web/node_modules/astro/bin/astro.mjs", "dev", "--root", "web"]`. The server runs only on this
 computer – do not add `--host`.
+
+## Apache hosting (`.htaccess`, shared web hosting)
+For traditional shared web hosting with Apache (`mod_rewrite`) over HTTPS:
+1. Build with the gate enabled and copy the generated `.htaccess`:
+   ```
+   cd web && npm run prepare-apache
+   ```
+   `prepare-apache` copies `web/apache.htaccess` into `web/dist/.htaccess` (it is never placed in `public/`, so
+   Cloudflare and Netlify do not expose the hash file).
+2. Upload the **entire contents of `web/dist/`** to the root of your domain or subdomain (not a subfolder). Make sure
+   your FTP/SFTP client shows and uploads **hidden files** (`.htaccess`) — without `.htaccess` the site stays open.
+3. Verify the gate from outside: `cd web && npm run verify -- --url https://your-site-address` (and check in a private
+   browser window; the login page automatically falls back from `POST /login` to cookie verification on static Apache,
+   Netlify, and nginx hosts).
 
 ## Own server (advanced)
 - Docker: `web/Dockerfile` (Astro build → nginx with `nginx.conf` from `nginx.template.conf`). Always run

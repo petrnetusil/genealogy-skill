@@ -16,23 +16,23 @@ in tools/ load the brake themselves (`import polite`). Run your own scripts, cur
 
 Rules (for each site separately, shared by all processes and projects on the computer – they share one IP address):
   - requests (pages, searches, API) at most 1 per 2 s (some sites slower, see `status`: ZA Opava and digi.nacr.cz
-    1 per 4 s, Porta fontium 1 per 10 s including images), images and tiles at most 10 per second;
+    1 per 4 s, Porta fontium 1 per 10 s including images, knihovny.cz 1 per 30 s), images and tiles at most 10 per second;
     the frequency is limited, not concurrency (threads downloading tiles are fine),
-  - after a 429/503 response (403 too for a request), after a "you have been blocked" page or after 3 failed
-    connections in a row the site is stopped for all processes and the tool exits at once (code 3). Nothing is
-    retried, nothing is worked around. A stop lasts 30 minutes, 2 hours at the second refusal by that site within
-    24 h, 8 hours at the third and every further one; if the server asks for a longer pause in Retry-After
-    (seconds or an HTTP date), the stop lasts that long.
+  - after a 429/503 response (403 too for a request, except non-public Kramerius/ČDK items), after a "you have been
+    blocked" page or after 3 failed connections in a row the site is stopped for all processes and the tool exits at
+    once (code 3). Nothing is retried, nothing is worked around. A stop lasts 30 minutes, 2 hours at the second refusal
+    by that site within 24 h, 8 hours at the third and every further one; if the server asks for a longer pause in
+    Retry-After (seconds or an HTTP date), the stop lasts that long.
   - when the server reports that requests are running out (RateLimit-Remaining / X-RateLimit-Remaining 0–1, also the
     form `RateLimit: r=0;t=30`), or sends Retry-After with a normal response, the next request and image to that site
     waits for the reset (at most one hour), for all processes (applies to urllib/requests and to polite.py curl).
-  - curl, python and bash started from Python (subprocess) go through the brake as well.
+  - curl, python and bash started from Python (subprocess, including shell=True) go through the brake as well.
   - Sites that do not allow scripts at all (browser only) are listed by `status`. Czech examples: MZA Brno (mza.cz)
     allows scripts only for the book search (…/actapublica/matrika/hledani…, 1 request per 4 s), book details and
     images only in the browser – any other MZA address ends the tool at once (code 3); the domain actapublica.eu
     does not belong to MZA – no scripts there either. SOA Třeboň (digi.ceskearchivy.cz), SOA Praha (soapraha.cz,
-    eBadatelna) and ZA Opava (archives.cz) refuse the tools since November 2026: browser only.
-    FamilySearch (familysearch.org) is browser only as well (its terms of use forbid automated access).
+    eBadatelna), ZA Opava (archives.cz), AHMP (digi.ahmp.cz), Czech National Archives Digital Reading Room
+    (digitalnibadatelna.nacr.cz), Hungaricana (hungaricana.hu) and FamilySearch (familysearch.org) are browser only.
 localhost, your own website (Netlify, Cloudflare), GitHub, npm and PyPI are not braked. In a browser (Playwright,
 Claude in Chrome) the brake does not apply – keep at least 5–10 s between pages there, no parallel requests and no
 loops over whole volumes (SKILL.md, "Being gentle with archives").
@@ -53,10 +53,32 @@ LIMITS = {                           # end of the host name: (request, image)
     # Slovakiana (Slovak National Archives, censuses 1930/1940): robots.txt "Crawl-delay: 10" – web, API wcm.… and
     # images content.… (after zbysekvoda/rodokmen-plus@096315a, MIT)
     "slovakiana.sk": (10.0, 10.0),
+    # SOA Litoměřice: HTTP 429 at default rate, conservative gap (vzoha/dejiny-domu-skill 7325583, MIT)
+    "images.soalitomerice.cz": (2.0, 0.5),
+    # Kramerius / Czech Digital Library + regional libraries outside ČDK (vzoha/dejiny-domu-skill v0.16.0, MIT)
+    "kramerius.vkol.cz": (5.0, 0.5),
+    "api.ceskadigitalniknihovna.cz": (3.0, 0.25),
+    "kramerius.kvkli.cz": (3.0, 0.25),
+    "kramerius.kkvysociny.cz": (3.0, 0.25),
+    "kramerius.cbvk.cz": (3.0, 0.25),
+    "kramerius.svkpk.cz": (3.0, 0.25),
+    "kramerius.msvk.cz": (3.0, 0.25),
+    # Knihovny.cz (robots.txt Crawl-delay 30, vzoha/dejiny-domu-skill v0.17.0, MIT) and MNL AdatbázisokOnline (dano6, MIT)
+    "knihovny.cz": (30.0, 30.0),
+    "adatbazisokonline.mnl.gov.hu": (3.0, 3.0),
     # --- added in the English fork: conservative defaults for big international hosts ---------------------------
     "arch.be": (3.0, 1.0),           # State Archives of Belgium (search.arch.be) – no published limit, be gentle
     "matricula-online.eu": (3.0, 1.0),   # Matricula (data./img.data.matricula-online.eu) – images via matricula_dl.sh
 }
+# Text, image or stream of a single Kramerius/ČDK item: HTTP 403 means the work is not public (library-only copyright
+# licence), not rate-limiting – do not stop the whole domain (vzoha/dejiny-domu-skill v0.16.0 & rodokmen-skill 0.12.3, MIT).
+ITEM_RE = re.compile(r"/items?/[^/]+/(ocr|image|streams|info)\b", re.I)
+KRAMERIUS_HOST = re.compile(r"kramerius|(^|\.)(ndk|digitalniknihovna|ceskadigitalniknihovna)\.cz$", re.I)
+KRAMERIUS_ITEM = re.compile(r"/(items?|uuid)[/:].*/(ocr|streams|full|image|thumb|preview|foxml|info)|/iiif/|/ocr\b|/img\b", re.I)
+MAX_TILES = 3000   # one full-resolution scan has at most a few hundred tiles; more = broken server dimensions
+# Image servers that count requests over a longer window: at most N images per S seconds, then the brake waits (does not crash).
+# SOA Litoměřice: conservative estimate (429 after ~300 tiles in 15 min; vzoha/dejiny-domu-skill 7325583, MIT).
+BUDGET = {"images.soalitomerice.cz": (150, 600)}
 FORBIDDEN = {                        # end of the host name: (paths allowed to scripts, message for everything else)
     suffix: (re.compile(r"/actapublica/matrika/hledani"),
              "MZA does not allow downloading by script since 2 Nov 2026. Scripts may only use the book search "
@@ -89,9 +111,26 @@ FORBIDDEN["content.slovakiana.sk"] = (  # Slovakiana image server: robots.txt "D
 FORBIDDEN["archives.cz"] = (        # ZA Opava: robots.txt "Disallow: /", since 11/2026 images 403/404 for scripts, browser only
     re.compile(r"(?!)"),             # nothing for scripts
     "ZA Opava (digi.archives.cz, images.archives.cz) does not let tools in since November 2026 (robots.txt, images "
-    "HTTP 403/404) – do not use soal_zoomify.py or your own scripts. Save the image from the image viewer: Playwright "
-    "(a snippet assembles the tiles the browser has loaded into the whole image), otherwise a screenshot of the "
-    "zoomed-in entry (reference/countries/czech-republic.md, ZA Opava). Do not work around this (other User-Agent, tool, headers).")
+    "HTTP 403/404) – do not use soal_zoomify.py or your own scripts. Read in the browser: screenshot of the zoomed-in "
+    "entry or full image from browser cache (`cache.py from-chrome`) – reference/countries/czech-republic.md, ZA Opava. "
+    "Do not work around this (other User-Agent, tool, headers).")
+for _h in ("hungaricana.hu", "archives.hungaricana.hu", "library.hungaricana.hu", "maps.hungaricana.hu"):
+    FORBIDDEN[_h] = (               # 403 to scripts even on robots.txt
+        re.compile(r"(?!)"),
+        "Hungaricana does not allow scripts (HTTP 403 on robots.txt). Browse manually at a human pace in the browser "
+        "(reference/portals.md). Do not work around this (other User-Agent, tool, headers).")
+FORBIDDEN["digitalnibadatelna.nacr.cz"] = (   # Czech National Archives VadeMeCum: robots.txt Disallow: /, anti-bot gate
+    re.compile(r"(?!)"),
+    "The Czech National Archives Digital Reading Room (digitalnibadatelna.nacr.cz) does not allow scripts (robots.txt "
+    "\"Disallow: /\", anti-bot verification). Search inventories and call numbers in the browser at a human pace "
+    "(reference/countries/czech-republic.md). Do not work around this (other User-Agent, tool, headers).")
+for _h in ("digi.ahmp.cz", "digi-images.ahmp.cz"):   # AHMP new Archival Catalogue: robots.txt Disallow: / (rodokmen-skill 0.11.0)
+    FORBIDDEN[_h] = (
+        re.compile(r"(?!)"),
+        "The new AHMP Archival Catalogue (digi.ahmp.cz) does not allow scripts (robots.txt, anti-bot protection, "
+        "automation prohibited on its home page). Read in the browser: screenshot of the zoomed-in entry or full image "
+        "from browser cache (`cache.py from-chrome`) – reference/countries/czech-republic.md, AHMP. Do not work around "
+        "this (other User-Agent, tool, headers).")
 # --- added in the English fork --------------------------------------------------------------------------------
 FORBIDDEN["familysearch.org"] = (   # FamilySearch: terms of use forbid automated access; the user is logged in in a browser
     re.compile(r"(?!)"),             # nothing for scripts
@@ -106,7 +145,8 @@ EXEMPT = ("localhost", "127.0.0.1", "::1", "0.0.0.0", "netlify.app", "netlify.co
 UA = "Mozilla/5.0 (genealogy; rodokmen)"
 BLOCK_TIMES = (30 * 60, 2 * 3600, 8 * 3600)   # stop after the 1st, 2nd and 3rd (and every further) refusal within WINDOW
 WINDOW = 24 * 3600
-BAN_TEXT = {"archives.cz": re.compile(rb"zablokov[a\xc3\xa1]n|byl[a ]+zablokov|blocked", re.I)}   # Czech "blocked" page
+# "á" is two bytes in UTF-8 – use (?:a|\xc3\xa1), not a character class (a class failed to match "zablokován")
+BAN_TEXT = {"archives.cz": re.compile(rb"zablokov(?:a|\xc3\xa1)n|byl[a ]+zablokov|blocked", re.I)}   # Czech "blocked" page
 IMAGE_RE = re.compile(r"\.(jpe?g|png|gif|webp|tiff?|jp2|bmp)(\?|$)|_files/|/tilegroup|/ximage/|zoomify|iipsrv|"
                       r"isrv8\.cgi|/iiif/|/tile|/image/|/thumb|//img\.|/referencedfiles/", re.I)   # ARON: whole scan
 STATE_DIR = os.environ.get("POLITE_STATE") or os.path.join(
@@ -226,9 +266,16 @@ def _save(path, data):
         _memory[path] = dict(data)
         return
     tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
-    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(data, f)
-    os.replace(tmp, path)   # atomic – concurrent processes never read a half-written file
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(data, f)
+        os.replace(tmp, path)   # atomic – concurrent processes never read a half-written file
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def _time(t):
@@ -249,12 +296,15 @@ def _message(group, st):
 
 
 _announced = set()
+_announced_lock = threading.Lock()
 
 
 def _announce(group, st):
-    if group not in _announced:   # only once from download threads
+    with _announced_lock:
+        if group in _announced:   # only once from download threads
+            return
         _announced.add(group)
-        print(_message(group, st), file=sys.stderr)
+    print(_message(group, st), file=sys.stderr)
 
 
 def check_forbidden(host, url):
@@ -288,10 +338,20 @@ def wait(url_or_host, image=None):
             _announce(group, st)
             raise Stopped(EXIT_CODE)
         slot = max(now, st.get(key, 0))
+        if image and group in BUDGET:   # at most N images per S-second window (timestamps in site state)
+            count, window = BUDGET[group]
+            times = sorted(x for x in st.get("budget", []) if x > slot - window)
+            if len(times) >= count:
+                slot = times[-count] + window
+                times = [x for x in times if x > slot - window]
+            st["budget"] = times + [slot]
         st[key] = slot + lim[1 if image else 0]
         st.pop("stop", None)
         _save(path, st)
     if slot > now:
+        if slot - now > 30:
+            print(f"{host}: image budget exhausted, waiting {(slot - now) / 60:.0f} min (polite.py BUDGET)",
+                  file=sys.stderr, flush=True)
         time.sleep(slot - now)
 
 
@@ -314,14 +374,17 @@ def stop(host, reason, at_least=0):
 
 
 _failures = {}
+_failures_lock = threading.Lock()
 
 
 def _connection_failed(host, e):
     group, _ = _group(host)
     if not group:
         return
-    _failures[group] = _failures.get(group, 0) + 1
-    if _failures[group] >= 3:
+    with _failures_lock:
+        _failures[group] = _failures.get(group, 0) + 1
+        count = _failures[group]
+    if count >= 3:
         stop(host, f"3 failed connections in a row ({type(e).__name__}) – the archive does not answer or has blocked us")
 
 
@@ -381,15 +444,27 @@ def _no_headers(name):
     return None
 
 
-def check_response(host, status, image, body=None, header=None):
-    """After a response: 429/503 (403 too for a request) and a "blocked" page -> stop (at least as long as Retry-After
-    asks); otherwise Retry-After / RateLimit-* headers -> pause. header: function name -> value (r.getheader) or None."""
+def tile_limit(count, where):
+    """Exit before a tool starts downloading an absurdly large scan (server returned unexpected dimensions)."""
+    if count > MAX_TILES:
+        sys.exit(f"{where}: the image would have {count} tiles (limit {MAX_TILES}) – the server returned unexpected dimensions, aborting.")
+
+
+def check_response(host, status, image, body=None, header=None, url=""):
+    """After a response: 429/503 (403 too for a request, except a Kramerius/ČDK item) and a "blocked" page -> stop
+    (at least as long as Retry-After asks); otherwise Retry-After / RateLimit-* headers -> pause.
+    header: function name -> value (r.getheader) or None."""
     group, _ = _group(host)
     if not group:
         return
     header = header or _no_headers
-    _failures.pop(group, None)
-    if status in (429, 503) or (status == 403 and not image):
+    with _failures_lock:
+        _failures.pop(group, None)
+    item_403 = status == 403 and bool(url) and (
+        bool(ITEM_RE.search(url))
+        or (bool(KRAMERIUS_HOST.search(host or "")) and bool(KRAMERIUS_ITEM.search(url)))
+    )
+    if status in (429, 503) or (status == 403 and not image and not item_403):
         ra = header("Retry-After")
         stop(host, f"HTTP {status}" + (f", Retry-After {ra}" if ra else ""), seconds(ra))
     pattern = BAN_TEXT.get(group)
@@ -467,11 +542,17 @@ def _enable():
     C = http.client.HTTPConnection
     if getattr(C, "_polite", False):
         return
+    try:   # optional: system certificate store (truststore, vzoha/dejiny-domu-skill v0.16.0, MIT)
+        import truststore
+        truststore.inject_into_ssl()
+    except ImportError:
+        pass
     put, get, connect = C.putrequest, C.getresponse, C.connect
     putheader, endheaders, send = C.putheader, C.endheaders, C.send
     DIRECT = (C, getattr(http.client, "HTTPSConnection", C))   # response from disk only for urllib (not urllib3 etc.)
 
     def putrequest(self, method, url, *a, **k):
+        self._polite_url = url
         self._polite_img = is_image(url)
         self._polite_disk = self._polite_store = None
         check_forbidden(_host(self), url)
@@ -521,7 +602,7 @@ def _enable():
         if group in BAN_TEXT and r.status == 200 and "html" in (r.getheader("Content-Type") or ""):
             body = r.read()             # read and put back, so the caller gets the whole body
             r.fp, r.length, r.chunked, r.will_close = io.BytesIO(body), len(body), False, True
-        check_response(host, r.status, img, body, r.getheader)
+        check_response(host, r.status, img, body, r.getheader, getattr(self, "_polite_url", ""))
         full = getattr(self, "_polite_store", None)
         if full and r.status == 200 and not r.getheader("Content-Encoding"):
             length = r.getheader("Content-Length")
@@ -565,6 +646,14 @@ def _rewrite(argv):
     return argv
 
 
+_SHELL_BYPASS = re.compile(
+    r"(?:^|[;&|(\n`]\s*|\$\(\s*)(?:[^\s\"'`]+/curl|[^\s\"'`]*/?wget)(?:\.exe)?(?=\s|$)", re.I
+)
+_SHELL_NET = re.compile(
+    r"(?:^|[;&|(\n`]\s*|\$\(\s*)(?:[^\s\"'`]+/)?(?:curl|python(?:3(?:\.\d+)?)?|py|bash|sh|zsh)(?:\.exe)?(?=\s|$)", re.I
+)
+
+
 def _guard_subprocesses():
     P = subprocess.Popen
     if getattr(P, "_polite", False):
@@ -572,8 +661,21 @@ def _guard_subprocesses():
     init = P.__init__
 
     def init_(self, args, *a, **k):
-        if isinstance(args, (list, tuple)) and args and not k.get("shell") and not getattr(_direct, "yes", False):
-            args = _rewrite(list(args))
+        if not getattr(_direct, "yes", False):
+            if k.get("shell"):
+                cmd_str = args if isinstance(args, str) else (
+                    args[0] if isinstance(args, (list, tuple)) and args and isinstance(args[0], str) else ""
+                )
+                if cmd_str and _SHELL_BYPASS.search(cmd_str):
+                    print("polite: subprocess with shell=True may not bypass the brake (wget / full path to curl).",
+                          file=sys.stderr)
+                    raise Stopped(EXIT_CODE)
+                if cmd_str and _SHELL_NET.search(cmd_str):
+                    me = [sys.executable, "-I", "-X", "utf8", os.path.abspath(__file__)]
+                    args = me + ["bash", "-c", cmd_str]
+                    k = dict(k, shell=False)
+            elif isinstance(args, (list, tuple)) and args:
+                args = _rewrite(list(args))
         init(self, args, *a, **k)
 
     P.__init__, P._polite = init_, True
@@ -591,8 +693,33 @@ _enable()
 _guard_subprocesses()
 
 
+def read_body(r):
+    """Read the full response body in chunks: works around IncompleteRead on chunked proxy responses
+    (vzoha/dejiny-domu-skill, MIT)."""
+    chunks = []
+    while True:
+        try:
+            b = r.read1(65536) if hasattr(r, "read1") else r.read(65536)
+        except http.client.IncompleteRead as e:   # proxy truncated the final empty chunk – JSON/XML parser catches real truncation
+            chunks.append(e.partial or b"")
+            return b"".join(chunks)
+        if not b:
+            return b"".join(chunks)
+        chunks.append(b)
+
+
+def _help():
+    """Without this, running a tool with `--help` would send `--help` as a query to the archive server
+    (vzoha/dejiny-domu-skill v0.16.0, MIT)."""
+    main_mod = sys.modules.get("__main__")
+    if main_mod is not sys.modules[__name__] and sys.argv[1:2] in (["-h"], ["--help"]) and getattr(main_mod, "__doc__", None):
+        print(main_mod.__doc__.strip())
+        raise SystemExit(0)
+
+
 def install():
-    """For tools taken over from rodokmen-plus (`slusne.instaluj()` there): our brake is already on at import."""
+    """For tools taken over from rodokmen-plus / dejiny-domu-skill (`slusne.instaluj()`): our brake is already on at import."""
+    _help()
     _enable()
 
 
@@ -693,8 +820,10 @@ def _curl(args):
         return 2
     for u in urls:
         wait(u)
-    # own -w: the brake joins it with its marker (curl only uses the last -w); not for -w @file and old curl without marker
-    marker = "%{stderr}\n@@polite %{http_code} %{url_effective}\n"
+    # own -w: the brake joins it with its marker (curl only uses the last -w); not for -w @file and old curl without marker.
+    # \n as backslash + n: curl expands it in -w itself and argv contains no literal newline – a literal newline gets
+    # truncated when passed through curl.cmd/.bat on Windows (rodokmen-skill 0.12.3, MIT).
+    marker = r"%{stderr}\n@@polite %{http_code} %{url_effective}\n"
     w_pos = [i for i, a in enumerate(args) if a in ("-w", "--write-out") or a.startswith("--write-out=")]
     own = None
     if w_pos:
@@ -728,10 +857,10 @@ def _curl(args):
             except OSError:
                 pass
     err = p.stderr.decode("utf-8", "replace").replace("\r\n", "\n")   # curl on Windows writes \r\n to stderr
-    codes = re.findall(r"^@@polite (\d+) (\S*)$", err, re.M)
-    sys.stderr.write(re.sub(r"\n?@@polite \d+ \S*\n", "", err))
+    codes = re.findall(r"(?:^|\\n)@@polite (\d+) (\S*?)(?=\\n|$)", err, re.M)
+    sys.stderr.write(re.sub(r"(?:\n|\\n)?@@polite \d+ \S*?(?:\n|\\n)", "", err))
     for code, url in codes:
-        check_response(urlsplit(url).hostname, int(code), is_image(url), header=header)
+        check_response(urlsplit(url).hostname, int(code), is_image(url), header=header, url=url)
     if p.returncode in (7, 28, 35, 56) and urls:   # could not connect / timeout / connection reset
         _connection_failed(urlsplit(urls[0]).hostname, ConnectionError(f"curl exit code {p.returncode}"))
     return p.returncode
@@ -868,7 +997,7 @@ def _unblock(site=None):
 
 
 def main(argv):
-    for s in (sys.stdout, sys.stderr):   # UTF-8 messages on Windows too without -X utf8 (e.g. from curl() in ahmp_search.sh)
+    for s in (sys.stdout, sys.stderr):   # UTF-8 messages on Windows too without -X utf8
         if hasattr(s, "reconfigure"):
             s.reconfigure(encoding="utf-8", errors="replace")
     if hasattr(sys.stdin, "reconfigure"):   # code from stdin ("polite.py -") is UTF-8, not cp1250 on Windows

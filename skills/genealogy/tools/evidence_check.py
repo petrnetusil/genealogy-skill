@@ -9,13 +9,13 @@ Usage (from the project root):
 
 What it checks
 A) Sources in data/story*.md and data/curiosities.md
-   1. every chapter (## …) has at least one non-empty "Sources:" line,
-   2. paragraphs with a year that are not followed by a "Sources:" line before the next chapter (claim without source),
+   1. every chapter (## …) has at least one non-empty "Sources:" line or "[^n]:" footnote definition,
+   2. paragraphs with a year that are not followed by a "Sources:" line or "[^n]:" footnote before the next chapter,
    3. links /source/<key>/ must exist in data/records.json, /person/<slug>/ in web/src/data/site.json (read only),
-   4. causal / participation claims ("because of", "fell in", "died of cholera") in a block whose "Sources:" line
-      has no link to a record or primary source (only interpretation / literature) – warning only.
+   4. causal / participation claims ("because of", "fell in", "died of cholera") in a block whose "Sources:" /
+      footnote has no link to a record or primary source (only interpretation / literature) – warning only.
    Item 4 follows tools/dolozeni.py from zbysekvoda/rodokmen-plus@096315a (Zbyšek Voda, MIT), adapted to this
-   format ("Sources:" after the paragraph instead of [[source:…]] inside the sentence).
+   format ("Sources:" / footnotes after the paragraph instead of [[source:…]] inside the sentence).
 B) Chronology in data/people.py (Ahnentafel numbering: father 2k, mother 2k+1)
    - child born more than ~1 year before the parents' marriage,
    - child born more than 10 months after the father's death / after the mother's death,
@@ -35,16 +35,18 @@ import datetime as dt
 import json
 import os
 import re
-import runpy
 import sys
 
-ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+_TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR)
+
+import data_io  # noqa: E402
+
+ROOT = os.path.abspath(os.path.join(_TOOLS_DIR, ".."))
 DATA = os.path.join(ROOT, "data")
-OUTPUT = os.path.join(ROOT, "work", "evidence_check.md")
-if __name__ == "__main__":
-    for _s in (sys.stdout, sys.stderr):
-        if hasattr(_s, "reconfigure"):
-            _s.reconfigure(encoding="utf-8", errors="replace")
+_DEFAULT_OUTPUT = os.path.join(ROOT, "work", "evidence_check.md")
+OUTPUT = _DEFAULT_OUTPUT
 
 # ---------------------------------------------------------------- shared date parsing
 _MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
@@ -122,6 +124,9 @@ def full_date(text):
 # ---------------------------------------------------------------- A) sources in stories
 YEAR = re.compile(r"(?<![\d/.])(1[0-9]{3}|20[0-2][0-9])(?![\d])")
 SOURCES = re.compile(r"^\s*(\*\*)?Sources?(\*\*)?\s*:", re.I)
+FOOTNOTE = re.compile(r"^\s*\[\^[^\]\s]+\]:")   # footnote definition `[^n]: …`
+FOOTNOTE_DEF = re.compile(r"^\s*\[\^([^\]\s]+)\]:\s*(.*)$")
+FOOTNOTE_REF = re.compile(r"\[\^([^\]\s]+)\](?!:)")
 LINK_SOURCE = re.compile(r"/source/([^/\s)\]]+)/?")
 LINK_PERSON = re.compile(r"/person/([^/\s)\]]+)/?")
 EPIDEMIC = (r"(?:cholera|typhus|typhoid|smallpox|dysentery|plague|influenza|flu|epidemic|diphtheria|"
@@ -134,14 +139,12 @@ PRIMARY = re.compile(r"/source/|(?<![^\W\d_])(?:regist\w*|parish\w*|chronicl\w*|
                      r"census\w*|tax\s+roll\w*|cadastr\w*|land\s+regist\w*|diar(?:y|ies)|index\w*|volume|"
                      r"image|img\.|archiv\w*)", re.I)
 SENTENCES = re.compile(r"(?<=[.!?…])\s+(?=[A-ZÀ-ÖØ-Þ\[\"“(])")
+_FRONTMATTER_RE = re.compile(r"\A\s*---\r?\n.*?\r?\n---(?:\r?\n|\Z)", re.S)
 
 
 def strip_comments(text):
     text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
-    if text.startswith("---"):                      # frontmatter (title, lead)
-        end = text.find("\n---", 3)
-        if end > 0:
-            text = text[end + 4:]
+    text = _FRONTMATTER_RE.sub("", text, count=1)   # frontmatter (title, lead, etc.)
     return text
 
 
@@ -150,25 +153,94 @@ def short(s, n=110):
     return s if len(s) <= n else s[:n - 1] + "…"
 
 
+def _extract_footnotes(text):
+    """Parse `[^id]: ...` definitions (including indented continuations) in a Markdown file."""
+    lines = text.splitlines()
+    footnotes = {}
+    defs = []
+    cur_id = None
+    cur_start = 0
+    cur_heading = "(intro)"
+    cur_def_heading = "(intro)"
+    cur_parts = []
+
+    def flush(end_idx):
+        nonlocal cur_id, cur_parts
+        if cur_id is not None:
+            joined = " ".join(p for p in cur_parts if p).strip()
+            footnotes[cur_id] = joined
+            defs.append((cur_start, end_idx, cur_id, cur_def_heading, joined))
+            cur_id = None
+            cur_parts = []
+
+    for idx, line in enumerate(lines):
+        if line.startswith("## "):
+            cur_heading = line[3:].strip()
+        m = FOOTNOTE_DEF.match(line)
+        if m:
+            flush(idx)
+            cur_id = m.group(1)
+            cur_start = idx
+            cur_def_heading = cur_heading
+            cur_parts = [m.group(2).strip()]
+        elif cur_id is not None and re.match(r"^(?: {2,}|\t)\S", line):
+            cur_parts.append(line.strip())
+        elif cur_id is not None and not line.strip():
+            j = idx + 1
+            while j < len(lines) and not lines[j].strip():
+                j += 1
+            if j < len(lines) and re.match(r"^(?: {2,}|\t)\S", lines[j]):
+                continue
+            flush(idx)
+        else:
+            flush(idx)
+    flush(len(lines))
+    return lines, footnotes, defs
+
+
 def check_stories():
+    res = {"no_sources": [], "year_no_source": [], "links": [], "causal": [], "stat": []}
+    if not os.path.isdir(DATA):
+        return res
     files = sorted(f for f in os.listdir(DATA) if re.match(r"story.*\.md$", f)) + ["curiosities.md"]
     try:
-        records = {z["key"] for z in json.load(open(os.path.join(DATA, "records.json"), encoding="utf-8-sig"))}
+        with open(os.path.join(DATA, "records.json"), encoding="utf-8-sig") as fh:
+            records = {z["key"] for z in json.load(fh)}
     except Exception:
         records = None
     try:
-        site = json.load(open(os.path.join(ROOT, "web", "src", "data", "site.json"), encoding="utf-8"))
+        with open(os.path.join(ROOT, "web", "src", "data", "site.json"), encoding="utf-8") as fh:
+            site = json.load(fh)
         slugs = {p.get("slug") for p in site.get("people", {}).values()} | set(site.get("aliases", {}) or {})
     except Exception:
         slugs = None
-    res = {"no_sources": [], "year_no_source": [], "links": [], "causal": [], "stat": []}
     for f in files:
         path = os.path.join(DATA, f)
         if not os.path.exists(path):
             continue
-        text = strip_comments(open(path, encoding="utf-8-sig").read())
+        with open(path, encoding="utf-8-sig") as fh:
+            text = strip_comments(fh.read())
         chapters, n_sources = 0, 0
         heading, has_sources, block = "(intro)", False, []
+
+        def check_links(chunk, h):
+            for key in LINK_SOURCE.findall(chunk):
+                if records is not None and key not in records:
+                    res["links"].append((f, h, f"/source/{key}/ – key is not in data/records.json"))
+            for slug in LINK_PERSON.findall(chunk):
+                if slugs is not None and slug not in slugs:
+                    res["links"].append((f, h, f"/person/{slug}/ – slug is not in web/src/data/site.json"))
+
+        lines, footnotes, defs = _extract_footnotes(text)
+        all_def_indices = {i for s, e, *_ in defs for i in range(s, e)}
+        non_def_text = "\n".join(line for idx, line in enumerate(lines) if idx not in all_def_indices)
+        referenced_ids = set(FOOTNOTE_REF.findall(non_def_text))
+        strip_indices = set()
+        for s, e, fid, def_heading, joined in defs:
+            if fid in referenced_ids:
+                check_links(joined, def_heading)
+                strip_indices.update(range(s, e))
+        body = "\n".join(line for idx, line in enumerate(lines) if idx not in strip_indices)
 
         def close_block(source_line):
             nonlocal block
@@ -188,7 +260,7 @@ def check_stories():
             if heading != "(intro)" and not has_sources:
                 res["no_sources"].append((f, heading))
 
-        for par in re.split(r"\n\s*\n", text):
+        for par in re.split(r"\n\s*\n", body):
             o = par.strip()
             if not o:
                 continue
@@ -204,14 +276,9 @@ def check_stories():
             if not lines:
                 continue
             o = "\n".join(lines)
-            for key in LINK_SOURCE.findall(o):
-                if records is not None and key not in records:
-                    res["links"].append((f, heading, f"/source/{key}/ – key is not in data/records.json"))
-            for slug in LINK_PERSON.findall(o):
-                if slugs is not None and slug not in slugs:
-                    res["links"].append((f, heading, f"/person/{slug}/ – slug is not in web/src/data/site.json"))
-            if SOURCES.match(o):
-                content = SOURCES.sub("", o, count=1).strip()
+            check_links(o, heading)
+            if SOURCES.match(o) or FOOTNOTE.match(o):   # "Sources:" line or unreferenced inline "[^n]: …"
+                content = FOOTNOTE.sub("", SOURCES.sub("", o, count=1), count=1).strip()
                 if len(content) < 8:
                     res["no_sources"].append((f, heading + " (empty Sources: line)"))
                 has_sources = True
@@ -219,6 +286,14 @@ def check_stories():
                 close_block(content)
             else:
                 block.append(o)
+                refs = [r for r in dict.fromkeys(FOOTNOTE_REF.findall(o)) if r in footnotes]
+                if refs:
+                    content = " ".join(footnotes[r] for r in refs).strip()
+                    if len(content) < 8:
+                        res["no_sources"].append((f, heading + " (empty Sources: line)"))
+                    has_sources = True
+                    n_sources += 1
+                    close_block(content)
         close_block(None)
         close_chapter()
         res["stat"].append((f, chapters, n_sources))
@@ -316,12 +391,12 @@ def surname_stem(name):
     if len(words) < 2:
         return None
     w = words[-1].lower()
-    w = re.sub(r"(ová|á|ovou|ou)$", "", w)   # Czech feminine surname endings (Nováková → novák)
+    w = re.sub(r"(ová|á|ovou|ou)$", "", w)   # Czech feminine surname endings
     return w[:4] if len(w) >= 3 else None
 
 
 def check_chronology(certain_only=False):
-    ns = runpy.run_path(os.path.join(DATA, "people.py"))
+    ns = data_io.load_people(data_dir=DATA)
     P = ns["P"]
     uncertain_st = {"prob", "mh", "unk"}
 
@@ -413,7 +488,7 @@ def main():
     args = sys.argv[1:]
     if args and args[0] in ("-h", "--help"):
         sys.exit(__doc__.strip())
-    output = OUTPUT
+    output = os.path.join(ROOT, "work", "evidence_check.md") if OUTPUT == _DEFAULT_OUTPUT else OUTPUT
     if "--output" in args:
         output = os.path.abspath(args[args.index("--output") + 1])
     certain_only = "--certain-only" in args
@@ -455,7 +530,8 @@ def main():
     if not B:
         L.append("- no conflicts")
     os.makedirs(os.path.dirname(output), exist_ok=True)
-    open(output, "w", encoding="utf-8").write("\n".join(L) + "\n")
+    with open(output, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(L) + "\n")
 
     print(f"A) chapters without Sources: {len(A['no_sources'])}, paragraphs with a year without a source: "
           f"{len(A['year_no_source'])}, broken links: {len(A['links'])}, causal claims without a primary source: "
@@ -485,4 +561,7 @@ def warnings():
 
 
 if __name__ == "__main__":
+    for _s in (sys.stdout, sys.stderr):
+        if hasattr(_s, "reconfigure"):
+            _s.reconfigure(encoding="utf-8", errors="replace")
     main()

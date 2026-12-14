@@ -3,7 +3,8 @@
 Read as needed: when you are unsure whether two records are the same person, when a search gets stuck (dead end),
 when two candidates compete for one place in the tree, or before you declare a disputed link proven. Reading
 registers and the glossary: `registers.md`; portals: `portals.md` and `countries/`; data format: `data.md`; sources
-beyond the registers: `methodology/beyond_registers.md`.
+beyond the registers: `methodology/beyond_registers.md`; house histories: `methodology/house_history.md`; village
+chronicles: `methodology/village_chronicles.md`.
 
 ## Linking records – what connects the generations
 - **House number / farm / address.** Jan Novák at no. 12 in a death entry of 1820 (aged 70) and Jan Novák at
@@ -83,22 +84,28 @@ one village at the same time; two possible fathers), do not decide by gut feelin
    5. **What would change the conclusion** and where to look for it.
    Update it after every new finding that touches the case. On the website, uncertainty is told in words (see
    `stories.md`), never with percentages.
-6. **Checks:** `python3 -I tools/check.py` runs the family checks (`family_checks.py`: a child's record names the
-   parent but the parent does not cite it; a fact dated after the person's death; living people with full birth
-   dates in the log; the same ancestor twice without `SAME`) and the evidence check (`evidence_check.py`: impossible
-   chronology – child before the parents' marriage, after a parent's death, mother younger than 14 or older than 50;
-   sections without `Sources:`). Each warning is checked, not just silenced.
+6. **Checks:** `python3 -I tools/check.py` runs `family_checks.py` (a child's record names the parent but the parent
+   does not cite it; facts dated after death; living people with full birth dates in the log; the same ancestor twice
+   without `SAME`), `fact_checks.py` (canonical comma format, max one `*` and `†`, `occ`, `no_record`),
+   `text_checks.py` (footnotes, jargon, editorial rules), `crop_checks.py` (tiny crops, UI borders), and
+   `evidence_check.py` (impossible chronology – child before the parents' marriage, after a parent's death, mother
+   younger than 14 or older than 50; sections without sources). Each warning is checked, not just silenced. To list
+   weak `prob` links (`<= 60%` certainty) prioritised from youngest generations first, run `python3 -I tools/weak_links.py`.
 
 ## Independent review by a second model
-Independent of who read an entry first, the uncertain and key readings get a second, independent reading (rules in
-SKILL.md → Checking readings): Claude Fable when available, otherwise another model or a fresh session without the
-project's context. Prepare the material with `python3 -I tools/audit.py brief <key> … [--round N]`; the reviewer
-works from enhanced crops (contrast, zoom, strips via `tools/enhance.py`) and compares letter shapes elsewhere on
-the same page; load the answer with `audit.py load <answer.json>`. Then **you** check the result on the image and
-write it into the data (`checked_by`, corrections, `ISSUES`). Automatically after about every 8 rounds and whenever
-readings conflict – also with a professional genealogist's report. Experience: a second reading of 88 entries found
-one wrong crop and two errors in a date or name; a review of disputed identifications found a baptism of a child
-who died young wrongly assigned to an adult ancestor.
+Independent of who read an entry first, uncertain and key readings get a second, independent reading in clean context
+(rules in SKILL.md → Checking readings): use a **different strong model** when available (e.g. Claude Fable alongside
+Opus, or Gemini Carbon alongside Neon), or a fresh session without the project's conversation history.
+- **When to run:** automatically for any reading with `< ~85%` certainty, `(?)`, key villages/surnames, each new
+  generation, namesake identifications, conflicts (between helper and coordinator, family documents, or a professional
+  genealogist's report), and **every ~8 research rounds** without waiting for the user to ask.
+- **Batch size:** keep review batches focused — **3–6 entries per batch** (≤ ~20 turns) with ready crops.
+- **Procedure:** prepare material with `python3 -I tools/audit.py brief <key> … [--round N]`; the reviewer works from
+  enhanced crops (contrast, zoom, grayscale strips via `tools/enhance.py`) and compares letter shapes elsewhere on the
+  same page; load the answer with `audit.py load <answer.json>`. Then **you** check the result on the image and write
+  it into the data (`checked_by` as `"AI model <Name> <version> (<date>)"`, corrections, `ISSUES`). Experience: a
+  second reading of 88 entries found one wrong crop and two errors in a date or name; a review of disputed
+  identifications found a baptism of a child who died young wrongly assigned to an adult ancestor.
 
 ## Mistakes to watch for
 (In addition to "Typical traps" in `registers.md`.)

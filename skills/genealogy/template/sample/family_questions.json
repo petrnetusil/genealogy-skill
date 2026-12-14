@@ -1,0 +1,44 @@
+{
+ "callout": {
+  "heading": "Do you have an old photo, letter, or family memory at home?",
+  "paragraphs": [
+   "Parish registers give us dates and names, but the richest part of family history – how ancestors actually lived, spoke, and remembered one another – survives only in family hands. Stories, old photographs, postcards, letters, and certificates all help bring the tree to life.",
+   "Any form is helpful: a few lines in an email, a quick mobile snapshot of an old document, or a short conversation over coffee can all be recorded and linked to the right branch."
+  ]
+ },
+ "sides": {
+  "paternal": {
+   "name": "Novák, Pokorný, Král and Hrubý",
+   "questions": [
+    {
+     "title": "Where did Jakub Novák come from before settling in Ostřetín?",
+     "text": "Jakub Novák worked as a blacksmith in Ostřetín no. 15 from at least 1694, but his baptism predates the local parish registers. Do any family notes or older trees mention an earlier tie to neighbouring Býšť?",
+     "lines": [
+      "novak"
+     ]
+    },
+    {
+     "title": "Photographs of the Novák forge (Holice no. 112) and the Hrubý clothiers",
+     "text": "Are there any surviving photographs of the old forge yard in Holice no. 112 before the Second World War, or portraits from Vysoké Mýto no. 260 showing the Hrubý family?",
+     "lines": [
+      "novak",
+      "hruby"
+     ]
+    }
+   ]
+  },
+  "maternal": {
+   "name": "Dvořák, Kučera, Šimek and Vondráček",
+   "questions": [
+    {
+     "title": "The Kučera mill in Slatiňany no. 5 and the Chrudim railwaymen",
+     "text": "We know the Kučera family milled grain in Slatiňany no. 5 from at least 1773 and later connected with the Dvořák railwaymen in Chrudim. Does anyone keep old photographs of the mill or Antonín Dvořák's railway service?",
+     "lines": [
+      "kucera",
+      "dvorak"
+     ]
+    }
+   ]
+  }
+ }
+}

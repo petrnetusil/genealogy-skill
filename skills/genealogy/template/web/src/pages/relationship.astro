@@ -7,7 +7,7 @@ import { people, root } from '../lib/data.js';
 import { buildKinData } from '../lib/relationship.js';
 
 const nodes = buildKinData(people).map((n) => (n.side ? n : { ...n, r: people[n.id].rel }));
-const json = JSON.stringify({ nodes, root: root.slug }).replace(/</g, '\\u003c');
+const json = JSON.stringify({ nodes, root: root?.slug ?? '' }).replace(/</g, '\\u003c');
 const nSide = nodes.filter((n) => n.side).length;
 ---
 <Base title="How are we related?" description="Pick two people from the family tree and see how they are related and through whom.">
@@ -34,7 +34,7 @@ const nSide = nodes.filter((n) => n.side).length;
   </div>
 
   <div id="kin-result" class="kin-result" aria-live="polite">
-    <p class="muted kin-empty">Pick both people. The first one is preset to the website's root person – {root.name}.</p>
+    <p class="muted kin-empty">Pick both people.{root ? ` The first one is preset to the website's root person – ${root.name}.` : ''}</p>
   </div>
 
   <details class="kin-help">

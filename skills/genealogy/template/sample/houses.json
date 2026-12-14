@@ -1,0 +1,205 @@
+[
+ {
+  "slug": "holice-112",
+  "village": "Holice",
+  "house_no": "112",
+  "alt_house_no": [],
+  "title": "Holice no. 112 – The Novák Forge",
+  "side": "paternal",
+  "line": "Novák",
+  "building_type": "masonry forge and dwelling",
+  "building_type_hist": "timber workshop with masonry hearth",
+  "standing_today": true,
+  "status": "verified",
+  "lat": 50.0663,
+  "lon": 15.9859,
+  "address": "Holice no. 112, 534 01 Holice (sample)",
+  "description": "Five generations of Novák blacksmiths worked in this forge from 1786 to 1944, after Václav Novák of Ostřetín married into the workshop of Jakub Ryšavý.",
+  "architectural_note": "Shown as a small timber building on the 1st Military Survey (c. 1765), rebuilt in stone and brick by the 1839 Stable Cadastre with a timber storage wing, and expanded with a yard outbuilding before 1953. (Sample fictional house.)",
+  "people": [
+   4,
+   8,
+   16,
+   32,
+   64,
+   128,
+   129,
+   258
+  ],
+  "records": [
+   "horni_redice_marriage_jakub_rysavy_marie_krizova_1761",
+   "holice_marriage_vaclav_novak_katerina_rysava_1786",
+   "ostretin_marriage_josef_novak_anna_junkova_1823",
+   "holice_marriage_jan_novak_marie_urbanova_1857",
+   "holice_marriage_vaclav_novak_barbora_mala_1884",
+   "sample_baptism_jan_novak_1890"
+  ],
+  "photos": [
+   "photo_novak_forge_1925"
+  ],
+  "maps": [
+   {
+    "layer": "first_military_1764",
+    "year": 1765,
+    "img": "map_holice_112_1vm_1765",
+    "caption": "1st Military Survey (c. 1765) – early timber forge at the Holice crossroads (sample map)",
+    "source": "Synthetic sample map (EPSG:5514)",
+    "extent": {
+     "crs": "EPSG:5514",
+     "bbox": [
+      -633350.0,
+      -1057400.0,
+      -633050.0,
+      -1057200.0
+     ]
+    }
+   },
+   {
+    "layer": "stable_cadastre_1839",
+    "year": 1839,
+    "img": "map_holice_112_cadastre_1839",
+    "caption": "Stable Cadastre (1839) – masonry forge (red) with adjoining timber shed (yellow) (sample map)",
+    "source": "Synthetic sample map (EPSG:5514)",
+    "extent": {
+     "crs": "EPSG:5514",
+     "bbox": [
+      -633350.0,
+      -1057400.0,
+      -633050.0,
+      -1057200.0
+     ]
+    }
+   },
+   {
+    "layer": "aerial_1953",
+    "year": 1953,
+    "img": "map_holice_112_aerial_1953",
+    "caption": "Historical aerial photograph (1953) – forge courtyard shortly after the hearth closed (sample map)",
+    "source": "Synthetic sample map (EPSG:5514)",
+    "extent": {
+     "crs": "EPSG:5514",
+     "bbox": [
+      -633350.0,
+      -1057400.0,
+      -633050.0,
+      -1057200.0
+     ]
+    }
+   },
+   {
+    "layer": "orthophoto_today",
+    "year": 2025,
+    "img": "map_holice_112_ortho_today",
+    "caption": "Current orthophoto – standing dwelling and former workshop wing (sample map)",
+    "source": "Synthetic sample map (EPSG:5514)",
+    "extent": {
+     "crs": "EPSG:5514",
+     "bbox": [
+      -633350.0,
+      -1057400.0,
+      -633050.0,
+      -1057200.0
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "slug": "slatinany-5",
+  "village": "Slatiňany",
+  "house_no": "5",
+  "alt_house_no": [],
+  "title": "Slatiňany no. 5 – The Kučera Mill",
+  "side": "maternal",
+  "line": "Kučera",
+  "building_type": "masonry watermill",
+  "building_type_hist": "stone millhouse with timber millrace wing",
+  "standing_today": true,
+  "status": "verified",
+  "lat": 49.9212,
+  "lon": 15.8133,
+  "address": "Slatiňany no. 5, 538 21 Slatiňany (sample)",
+  "description": "Four generations of Kučera millers ground grain at this watermill on the Chrudimka river from at least 1773 until the early 20th century.",
+  "architectural_note": "Positioned directly along the Chrudimka millrace. Rebuilt in masonry before the 1839 Stable Cadastre and enlarged with an upper granary storehouse by the mid-20th century. (Sample fictional house.)",
+  "people": [
+   13,
+   26,
+   52,
+   104,
+   208
+  ],
+  "records": [
+   "chrudim_marriage_vaclav_kucera_katerina_sladkova_1796",
+   "sec_marriage_vincenc_kucera_marie_machova_1828",
+   "tremosnice_marriage_vincenc_kucera_karolina_horakova_1864",
+   "sec_marriage_josef_kucera_anna_vavrova_1899"
+  ],
+  "photos": [],
+  "maps": [
+   {
+    "layer": "first_military_1764",
+    "year": 1765,
+    "img": "map_slatinany_5_1vm_1765",
+    "caption": "1st Military Survey (c. 1765) – watermill along the Chrudimka millrace (sample map)",
+    "source": "Synthetic sample map (EPSG:5514)",
+    "extent": {
+     "crs": "EPSG:5514",
+     "bbox": [
+      -647750.0,
+      -1072000.0,
+      -647450.0,
+      -1071800.0
+     ]
+    }
+   },
+   {
+    "layer": "stable_cadastre_1839",
+    "year": 1839,
+    "img": "map_slatinany_5_cadastre_1839",
+    "caption": "Stable Cadastre (1839) – stone millhouse (red) and timber barn by the race (sample map)",
+    "source": "Synthetic sample map (EPSG:5514)",
+    "extent": {
+     "crs": "EPSG:5514",
+     "bbox": [
+      -647750.0,
+      -1072000.0,
+      -647450.0,
+      -1071800.0
+     ]
+    }
+   },
+   {
+    "layer": "aerial_1953",
+    "year": 1953,
+    "img": "map_slatinany_5_aerial_1953",
+    "caption": "Historical aerial photograph (1953) – mill complex and river bend (sample map)",
+    "source": "Synthetic sample map (EPSG:5514)",
+    "extent": {
+     "crs": "EPSG:5514",
+     "bbox": [
+      -647750.0,
+      -1072000.0,
+      -647450.0,
+      -1071800.0
+     ]
+    }
+   },
+   {
+    "layer": "orthophoto_today",
+    "year": 2025,
+    "img": "map_slatinany_5_ortho_today",
+    "caption": "Current orthophoto – surviving millhouse and former race channel (sample map)",
+    "source": "Synthetic sample map (EPSG:5514)",
+    "extent": {
+     "crs": "EPSG:5514",
+     "bbox": [
+      -647750.0,
+      -1072000.0,
+      -647450.0,
+      -1071800.0
+     ]
+    }
+   }
+  ]
+ }
+]

@@ -52,15 +52,21 @@ ALWAYS_TEMPLATE = {"web/package-lock.json"}   # changed by npm install, not by t
 CASE_INSENSITIVE = os.name == "nt" or sys.platform == "darwin"   # the disk usually ignores letter case
 
 
-def copy_tree(src, dst):
+def copy_tree(src, dst, root=None):
     """Copies the missing files."""
+    if root and (outside(root, os.path.join(dst, "x")) or collision(root, os.path.join(dst, "x"))):
+        return
     for base, dirs, files in os.walk(src):
         dirs[:] = [d for d in dirs if d not in SKIP]
         rel = os.path.relpath(base, src)
-        os.makedirs(os.path.join(dst, rel), exist_ok=True)
+        target_dir = os.path.join(dst, rel)
+        if root and (outside(root, os.path.join(target_dir, "x")) or collision(root, os.path.join(target_dir, "x"))):
+            dirs[:] = []
+            continue
+        os.makedirs(target_dir, exist_ok=True)
         for f in files:
-            new, out = os.path.join(base, f), os.path.join(dst, rel, f)
-            if not os.path.lexists(out):
+            new, out = os.path.join(base, f), os.path.join(target_dir, f)
+            if not os.path.lexists(out) and (not root or (not outside(root, out) and not collision(root, out))):
                 copy(new, out)
 
 
@@ -325,7 +331,7 @@ CODE = ("import os,runpy;p=os.path.join(os.environ.get('CLAUDE_PROJECT_DIR','.')
         "os.path.isfile(p) and runpy.run_path(p,run_name='__main__')")
 PY = sys.executable.replace("\\", "/") if os.name == "nt" else "python3"
 GUARD = f'"{PY}" -I -c "{CODE}"'   # shell form (macOS, Linux)
-MATCHER = "Bash|PowerShell|Monitor"   # Monitor runs a command in bash just like Bash
+MATCHER = "Bash|PowerShell|Monitor|WebFetch"   # Monitor runs a command in bash just like Bash; no WebFetch to archives
 GUARD_FILES = ("net_guard.py", "hlidac_site.py")   # current name, and the name in projects of the Czech original
 
 
@@ -349,10 +355,14 @@ def guard_hook():
 def settings(dst, guard):
     """Adds the curl/wget ban to .claude/settings.json; guard=True/False turns the hook on/off, None leaves it as is."""
     path = os.path.join(dst, ".claude", "settings.json")
+    if outside(dst, path) or collision(dst, path):   # .claude as a link outside the project – write nothing
+        print("WARNING: .claude/settings.json cannot be written safely – the brake settings were not added.")
+        return
     data = {}
-    if os.path.exists(path):
+    if os.path.exists(path) and not os.path.islink(path):   # do not read a link to a foreign file, write() replaces it
         try:
-            data = json.load(open(path, encoding="utf-8-sig"))
+            with open(path, encoding="utf-8-sig") as f:
+                data = json.load(f)
         except ValueError:
             print(f"WARNING: {path} is not valid JSON – the brake settings were not added. Fix it and run again.")
             return
@@ -372,10 +382,8 @@ def settings(dst, guard):
         del data["hooks"]["PreToolUse"]
     if not data["hooks"]:
         del data["hooks"]
-    if json.dumps(data, sort_keys=True) != before:
-        with open(path, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-            f.write("\n")
+    if json.dumps(data, sort_keys=True) != before or os.path.islink(path):
+        write(path, (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))   # replaces a link, never writes through it
     on = any("net_guard.py" in json.dumps(h) for h in data.get("hooks", {}).get("PreToolUse", []))
     print("Network guard:", "on" if on else "off (turn on: --guard)")
 
@@ -413,12 +421,12 @@ def main():
     check_version(dst)
     demo = "--sample" in sys.argv
     os.makedirs(dst, exist_ok=True)
-    copy_tree(os.path.join(SKILL, "template", "sample" if demo else "data"), os.path.join(dst, "data"))
+    copy_tree(os.path.join(SKILL, "template", "sample" if demo else "data"), os.path.join(dst, "data"), root=dst)
     if demo:
         for sub in ("crops", "sources"):
             src = os.path.join(SKILL, "template", "sample_" + sub)
             if os.path.isdir(src):
-                copy_tree(src, os.path.join(dst, sub))
+                copy_tree(src, os.path.join(dst, sub), root=dst)
     bak = os.path.join(dst, "work", "backup_" + time.strftime("%Y%m%d-%H%M%S"))
     res = {k: [] for k in ("overwritten", "backed_up", "merged", "kept", "deleted", "removed", "conflict")}
     legacy = not os.path.isdir(os.path.join(dst, TEMPLATE))   # project from an older version (or a new one)
@@ -426,7 +434,8 @@ def main():
     web_template = os.path.join(SKILL, "template", "web")
     update(web_template, dst, "web", sorted(files_of(web_template)), bak, res, legacy, pend)
     tools = os.path.join(dst, "tools")
-    os.makedirs(tools, exist_ok=True)
+    if not os.path.lexists(tools):
+        os.makedirs(tools, exist_ok=True)
     tool_files = sorted(f for f in os.listdir(os.path.join(SKILL, "tools"))
                         if f.endswith((".py", ".sh")) and f != SELF)
     update(os.path.join(SKILL, "tools"), dst, "tools", tool_files, bak, res, legacy, pend)
@@ -438,15 +447,20 @@ def main():
             if b"\r\n" in data:
                 write(p, data.replace(b"\r\n", b"\n"))
     for d in ("crops", "sources", "documents", "work"):
-        os.makedirs(os.path.join(dst, d), exist_ok=True)
-    os.makedirs(os.path.join(dst, ".claude"), exist_ok=True)
+        dp = os.path.join(dst, d)
+        if not os.path.lexists(dp):
+            os.makedirs(dp, exist_ok=True)
+    claude_dir = os.path.join(dst, ".claude")
+    if not os.path.islink(claude_dir) and not outside(dst, os.path.join(claude_dir, "x")) and not collision(dst, os.path.join(claude_dir, "x")):
+        os.makedirs(claude_dir, exist_ok=True)
     for name in ("CLAUDE.md", ".gitignore", ".gitattributes", "notes_for_skill.md", os.path.join(".claude", "launch.json")):
         out, src = os.path.join(dst, name), os.path.join(SKILL, "template", name)
-        if not os.path.lexists(out) and os.path.isfile(src):
+        if not os.path.lexists(out) and os.path.isfile(src) and not outside(dst, out) and not collision(dst, out):   # not through a link outside the project
             copy(src, out)
     settings(dst, True if "--guard" in sys.argv else False if "--no-guard" in sys.argv else None)
-    with open(os.path.join(dst, ".skill_version"), "w", encoding="utf-8") as f:   # SKILL.md offers an update by it
-        f.write(open(os.path.join(SKILL, "VERSION"), encoding="utf-8").read())
+    ver_path = os.path.join(dst, ".skill_version")
+    if not outside(dst, ver_path) and not collision(dst, ver_path):   # SKILL.md offers an update by it; replaces a link
+        write(ver_path, read(os.path.join(SKILL, "VERSION")))
     print("Project ready:", dst)
     for k, title in (("overwritten", "Overwritten with the new version (no own modifications)"),
                      ("backed_up", "Overwritten, the original version is in " + os.path.join(bak, "original")

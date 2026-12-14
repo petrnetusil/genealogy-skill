@@ -99,3 +99,26 @@ export function eventsFor(p, by, dy, max = 5) {
   const pick = hits.sort((a, b) => b.w - a.w || a.from - b.from).slice(0, max).sort((a, b) => a.from - b.from);
   return pick.map((e) => ({ ...e, age: by != null ? Math.max(0, e.from - by) : null, when: e.from === e.to ? `${e.from}` : `${e.from}–${e.to}` }));
 }
+
+/**
+ * Local events from village chronicles (data/villages/*.json → site.villages, verified only) during a person's life:
+ * in the villages where records place them. Same lifespan window as eventsFor; returns at most `max` events
+ * sorted by weight then chronologically, including village name and slug.
+ */
+export function localEventsFor(p, villages, by, dy, max = 4) {
+  if ((!by && !dy) || !p?.villages?.length || !villages) return [];
+  const now = new Date().getFullYear();
+  const from = by ?? dy - 60, to = dy ?? Math.min(now, by + 75);
+  const hits = p.villages
+    .flatMap((slug) => {
+      const v = villages[slug];
+      return (v?.events ?? []).map((e) => ({ ...e, to: e.to ?? e.from, village: v.name, villageSlug: slug }));
+    })
+    .filter((e) => e.to >= from && e.from <= to && (by == null || e.from >= by || e.to >= by + 1));
+  const pick = hits.sort((a, b) => (b.w ?? 2) - (a.w ?? 2) || a.from - b.from).slice(0, max).sort((a, b) => a.from - b.from);
+  return pick.map((e) => ({
+    ...e,
+    age: by != null ? Math.max(0, e.from - by) : null,
+    when: e.from === e.to ? `${e.from}` : `${e.from}–${e.to}`,
+  }));
+}

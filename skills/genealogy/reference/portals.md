@@ -1,16 +1,24 @@
 # International and general portals – and how to get images from them
 
 National and regional archive portals (with their tools, paces and traps) are in `reference/countries/<country>.md`.
+For browser-based archives (Playwright single-tab rule, real Chrome / Chrome DevTools MCP `--autoConnect`, ≥ 10 s
+waits, 502 backoff vs. 403/429 hard stop, CAPTCHA & ToS), read **`reference/browser_archives.md`** first.
 This guide covers portals used across countries, and what to do with a portal nobody has described yet.
 
 | Portal | What | Access | Tools |
 |---|---|---|---|
-| **FamilySearch** (familysearch.org) | images of church and civil registers, land records, censuses from almost all of Europe; indexes; catalog | free account; **the user logs in themselves** | browser (Playwright), `cache.py` |
+| **FamilySearch** (familysearch.org) | images of church and civil registers, land records, censuses from almost all of Europe; indexes; catalog | free account; **the user logs in themselves** | browser (Playwright / Chrome), `cache.py` |
 | **Matricula** (data.matricula-online.eu) | Catholic (and some Protestant) registers of Austria, Germany, Poland, Slovenia, Serbia, Belgium (some dioceses), Luxembourg… | free, no login | `matricula_dl.sh`, `matricula_batch.sh` + browser |
 | **Geneteka** (geneteka.genealodzy.pl) | volunteer index of Polish B/M/D | free | web; single API queries |
+| **MNL AdatbázisokOnline** (adatbazisokonline.mnl.gov.hu) | Hungarian National Archives 1715/1720/1828 tax censuses & E 156 urbaria (Hungary, Slovakia, Burgenland, Transylvania…) | free, no login | `mnl.py` |
 | **Arolsen Archives** (collections.arolsen-archives.org) | prisoners, forced labourers, displaced persons of the Nazi era | free; terms accepted by the user | `arolsen.py` |
 | **ANNO** (anno.onb.ac.at) | Austrian newspapers 1700–1950, Austro-Hungarian casualty lists 1914–19 | free | `anno.py`, `anno_snap.py` |
-| Other newspaper portals | Delpher (NL), BelgicaPress (BE, KBR), Gallica / RetroNews (FR), Europeana Newspapers, national digital libraries | mostly free | browser; see country guides |
+| **AKON** (akon.onb.ac.at) | ÖNB public-domain postcards 1896–1925 of the former Habsburg Monarchy | free, Public Domain | `akon.py` |
+| **Wikimedia Commons** (commons.wikimedia.org) | worldwide open-licence historical photos, postcards, drawings & maps | free, open licences | `commons.py` |
+| **Europeana** (europeana.eu) | pan-European museum, library & archive historical images | free personal API key | `europeana.py` |
+| **Deutsche Digitale Bibliothek (DDB)** | German museums, archives & libraries (Germany + Central/Eastern Europe) | free, no key | `ddb.py` |
+| **DNB *Heimatbücher* & Union Catalogs** | German local histories & house lists; Czech Union Catalog + DNB TOC PDFs | free | `heimatbuch.py`, `libraries.py` |
+| Other newspaper portals | Delpher (NL), BelgicaPress (BE, KBR), Gallica / RetroNews (FR), Europeana Newspapers, Kramerius | mostly free | browser / country tools |
 | **MyHeritage, Geni, Ancestry, FamilySearch Family Tree** | other people's trees, Smart Matches | partly paid | **clues only**, status `mh`, never mass access |
 | BillionGraves, Find a Grave | photos of gravestones | free | browser |
 
@@ -145,6 +153,37 @@ local receivers on localhost or other tricks around browser protections.
   `recordsTotal` > 0 and empty `data` – try only one surname without the given name and narrower years. Paging repeats
   rows.
 - Scans of some Polish parishes are also on Matricula or FamilySearch.
+
+## Historic Kingdom of Hungary – MNL AdatbázisokOnline (`tools/mnl.py`)
+Covers present-day Hungary, **Slovakia**, Burgenland, Transylvania, and Subcarpathian regions: the 1715, 1720, and
+1828 national tax censuses plus E 156 *Urbaria et Conscriptiones*.
+- Search: `python3 -I tools/mnl.py search "<place>" [--db 1715|1720|1828|e156|all]` (use historical Hungarian place
+  names too).
+- Fetch & cache a village card (respects `robots.txt` — text cards `/adatlap/` and 1828 HTR views `/hwrview/1828/`
+  only, never `/static/*.jpg`): `python3 -I tools/mnl.py card 1715 <id> [--surnames A,B] [--scans]` or batch-cache
+  with `mnl.py download`.
+- Instant offline search across cached cards (0 HTTP requests): `python3 -I tools/mnl.py local "<surname>"`.
+- Original scans are opened by the user in a browser via the printed `/imgview/` or `/hwrview/1828/` viewer links.
+
+## Historical photos, postcards & local histories across Europe
+All of the tools below run through `tools/polite.py` and help illustrate village chronicles (`data/villages/`), house
+histories (`data/houses.json`), and family stories (`reference/stories.md`). Always inspect downloaded images visually
+and keep exact attribution and licence terms:
+- **Wikimedia Commons (`tools/commons.py`):** worldwide coverage via Wikidata P373, disambiguated by `data/places.json`
+  coordinates. `python3 -I tools/commons.py "<place>" [from-to] [--category "Category:…"]` and `commons.py detail "File:…"`.
+- **Europeana (`tools/europeana.py`):** pan-European museums, libraries, and archives (`europeana.py "<place>" [from-to]
+  [--km 2] [--free]`, `detail <id>`). Needs a free personal API key (`~/.config/europeana/api-key` or `EUROPEANA_API_KEY`).
+- **AKON ÖNB (`tools/akon.py`):** 34,800+ public-domain Austrian National Library postcards (1896–1925) across the
+  former Habsburg Monarchy (`akon.py "<place>" [from-to] [--km 3]`, `detail <id>`). Uses German place titles and
+  `data/places.json` / Nominatim coordinates.
+- **Deutsche Digitale Bibliothek (`tools/ddb.py`):** photos, postcards, and plans from German archives and museums,
+  including historical German-speaking regions of Central/Eastern Europe (`ddb.py "<name>" ["<alt name>"] [from-to]`,
+  `detail <id>`, no API key).
+- **German *Heimatbücher* & offline libraries (`tools/heimatbuch.py`, `tools/libraries.py`):**
+  - `python3 -I tools/heimatbuch.py "<German place name>"` searches the DNB SRU catalog for local histories and
+    house-owner directories (rows marked `⌂`).
+  - `python3 -I tools/libraries.py "<book title>" ["<author>"]` locates printed books in the Czech Union Catalog
+    (Knihovny.cz) and checks whether DNB has a scanned table-of-contents PDF before requesting interlibrary loan.
 
 ## Graves and cemeteries
 - Where ancestors are buried is known from the family conversation (Phase 1). Photos of gravestones (names, dates,

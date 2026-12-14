@@ -107,7 +107,8 @@ CASES = [
     ("Bash", "cd web && npm run data", A),
     ("Bash", 'echo "curl https://example.com" >> work/note.txt', A),
     ("Bash", 'echo "Plaňany, Všeruby, Dolní Bělá" > work/x.txt', A),
-    ("Bash", "python -m http.server 8000", A),
+    ("Bash", "python -m http.server 8000", D),
+    ("Bash", "python3 -m unittest", A),
     ("Bash", "gh api repos/petrnetusil/genealogy-skill/commits --jq '.[0].sha'", A),
     ("Bash", "magick x.jpg -resize 50% y.jpg 2>&1 && python -I -X utf8 tools/crop.py a.jpg key 0,0,1,1", A),
     # PowerShell – deny
@@ -132,7 +133,8 @@ CASES = [
     ("PowerShell", "@'\nimport json\n'@ | python -I -X utf8 -", A),
     ("PowerShell", "git log --oneline -3", A),
     ("PowerShell", "Invoke-WebRequest https://my-family.netlify.app/ -UseBasicParsing", A),
-    ("PowerShell", "python -m http.server 8000", A),
+    ("PowerShell", "python -m http.server 8000", D),
+    ("PowerShell", "python -m unittest", A),
     ("PowerShell", "git commit -m 'Use curl https://x.cz'", A),
 ]
 

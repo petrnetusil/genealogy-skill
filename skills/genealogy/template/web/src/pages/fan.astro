@@ -5,97 +5,256 @@ import { people } from '../lib/data.js';
 const names = [...new Set(Object.values(people).filter((p) => p.k > 1).map((p) => p.name))].sort((a, b) => a.localeCompare(b, 'en'));
 ---
 <Base title="Ancestor fan" full>
-  <div class="fan-bar">
-    <span class="title">Ancestor fan</span>
-    <form class="fan-search" autocomplete="off" role="search">
-      <input list="fan-names" placeholder="Ancestor's name…" aria-label="Search the family" />
-      <datalist id="fan-names">{names.map((n) => <option value={n} />)}</datalist>
-      <button type="submit" class="primary">Search the family</button>
-    </form>
-    <span class="fan-btns">
-      <button type="button" data-z="1.5">Zoom in (+)</button>
-      <button type="button" data-z="0.667">Zoom out (−)</button>
-      <button type="button" data-z="0">Whole fan</button>
-      <a class="tool-btn" href="/ancestors/" style="text-decoration:none">Read as a chronicle</a>
-    </span>
-    <span class="fan-hint">Drag to move, scroll to zoom, tap a name to open the chapter. Hatched "↺ see no." = an ancestor who appears in the tree a second time (relatives married relatives).</span>
+  <div class="fan-shell">
+    <div class="fan-bar">
+      <div class="fan-bar-head">
+        <h1 class="title">Ancestor fan</h1>
+        <span class="fan-quick">
+          <button type="button" data-z="1.5" aria-label="Zoom in">+</button>
+          <button type="button" data-z="0.667" aria-label="Zoom out">−</button>
+          <button type="button" data-z="0" aria-label="Show whole fan">Fit</button>
+        </span>
+        <button type="button" class="fan-tools-btn" aria-expanded="false" aria-controls="fan-tools">Search ▾</button>
+      </div>
+      <div id="fan-tools" class="fan-tools">
+        <form class="fan-search" autocomplete="off" role="search">
+          <input list="fan-names" placeholder="Ancestor's name…" aria-label="Search the family" />
+          <datalist id="fan-names">{names.map((n) => <option value={n} />)}</datalist>
+          <button type="submit" class="primary">Search the family</button>
+        </form>
+        <span class="fan-btns">
+          <button type="button" data-z="1.5">Zoom in (+)</button>
+          <button type="button" data-z="0.667">Zoom out (−)</button>
+          <button type="button" data-z="0">Whole fan</button>
+          <a class="tool-btn" href="/ancestors/" style="text-decoration:none">Read as a chronicle</a>
+          <a class="tool-btn" href="/timeline/" style="text-decoration:none">Timeline</a>
+        </span>
+        <span class="fan-hint">Drag to pan, scroll to zoom, tap a name to open the chapter.</span>
+        <details class="fan-help">
+          <summary>What does hatching (↺) mean?</summary>
+          <p>Centuries ago in smaller communities, distant relatives (such as second or third cousins) occasionally married each other. The same ancestors then appear in two different branches of the tree. Rather than drawing their entire branch twice, the second occurrence is lightly hatched with the ↺ symbol and the ancestor's name – click it to open their chapter, where both family lines are listed.</p>
+        </details>
+      </div>
+    </div>
+    <div class="fan-stage" data-pagefind-ignore set:html={fan} />
   </div>
-  <div class="fan-stage" set:html={fan} />
 
   <script>
+    // Performance & smoothness:
+    // - SVG is 180% of stage size (40% overscan on each side, matching .fan-stage svg in global.css),
+    //   so dragging reveals already-rendered pixels without blank margins.
+    // - During pan/zoom gestures, GPU CSS transform updates at 1x per animation frame. Sharp SVG viewBox
+    //   re-rendering is deferred until pointer release (or 200 ms wheel idle), or immediately if the overscan edge
+    //   would become visible.
+    // - Stage dimensions are cached via ResizeObserver to avoid layout thrashing.
+    // - Outer generation labels (.fan-far for gen 8+, .fan-deep for gen 11+) hide according to zoom LOD (data-lod).
+    const K = 1.8;
     const stage = document.querySelector<HTMLElement>('.fan-stage')!;
     const svg = stage.querySelector('svg')!;
     const full = svg.viewBox.baseVal;
-    const home = { x: full.x, y: full.y, w: full.width, h: full.height };
-    let vb = { ...home };
-    const apply = () => svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
-    const toSvg = (cx: number, cy: number) => {
-      const r = svg.getBoundingClientRect();
-      const s = Math.max(vb.w / r.width, vb.h / r.height);
-      const ox = (r.width * s - vb.w) / 2, oy = (r.height * s - vb.h) / 2;
-      return { x: vb.x - ox + (cx - r.left) * s, y: vb.y - oy + (cy - r.top) * s, s };
+    type V = { x: number; y: number; w: number; h: number };
+    const home: V = { x: full.x, y: full.y, w: full.width, h: full.height };
+    let vb: V = { ...home };
+    let shown: V = { ...home };
+    let rect = stage.getBoundingClientRect();
+    const pts = new Map<number, { x: number; y: number }>();
+    let startPos = { x: 0, y: 0 }, moved = 0, pinch = 0, dragged = false, suppressClick = false;
+    const dragging = () => pts.size > 0;
+    const sc = (v: V) => Math.max(v.w / Math.max(1, rect.width), v.h / Math.max(1, rect.height));
+    const ext = (v: V): V => ({ x: v.x - v.w * (K - 1) / 2, y: v.y - v.h * (K - 1) / 2, w: v.w * K, h: v.h * K });
+    const lod = () => {
+      const pxPerUnit = 1 / sc(vb);
+      const next = pxPerUnit < 0.45 ? 'far' : pxPerUnit < 1.2 ? 'mid' : 'near';
+      if (stage.dataset.lod !== next) stage.dataset.lod = next;
     };
-    const zoomAt = (f: number, cx?: number, cy?: number) => {
-      const r = svg.getBoundingClientRect();
-      const p = toSvg(cx ?? r.left + r.width / 2, cy ?? r.top + r.height / 2);
-      const w = Math.min(home.w * 1.2, Math.max(home.w / 40, vb.w / f));
+
+    let frame = 0, idle = 0, tx = 0, ty = 0, a = 1;
+    function commit() {
+      clearTimeout(idle);
+      if (frame) { cancelAnimationFrame(frame); frame = 0; }
+      const e = ext(vb);
+      svg.setAttribute('viewBox', `${e.x} ${e.y} ${e.w} ${e.h}`);
+      svg.style.transform = '';
+      if (!dragging()) stage.classList.remove('gesture');
+      shown = { ...vb }; tx = ty = 0; a = 1;
+      lod();
+    }
+    function draw() {
+      frame = 0;
+      const s0 = sc(shown), s1 = sc(vb), W = rect.width * K, H = rect.height * K;
+      const e0 = ext(shown), e1 = ext(vb);
+      const ox0 = (W * s0 - e0.w) / 2, oy0 = (H * s0 - e0.h) / 2, ox1 = (W * s1 - e1.w) / 2, oy1 = (H * s1 - e1.h) / 2;
+      a = s0 / s1;
+      tx = (e0.x - ox0 - e1.x + ox1) / s1; ty = (e0.y - oy0 - e1.y + oy1) / s1;
+      svg.style.transform = `translate(${tx}px, ${ty}px) scale(${a})`;
+      const m = (K - 1) / 2, rw = rect.width, rh = rect.height;
+      const L = -m * rw + tx, R = L + a * K * rw, T = -m * rh + ty, B = T + a * K * rh;
+      const exposed = L > -0.15 * m * rw || R < rw + 0.15 * m * rw || T > -0.15 * m * rh || B < rh + 0.15 * m * rh;
+      if (exposed || a < 0.7 || a > 2.5) commit();
+    }
+    const apply = (immediate = false) => {
+      if (immediate) { commit(); return; }
+      stage.classList.add('gesture');
+      if (!frame) frame = requestAnimationFrame(draw);
+      clearTimeout(idle);
+      if (!dragging()) idle = window.setTimeout(commit, 200);
+    };
+    new ResizeObserver(() => { rect = stage.getBoundingClientRect(); commit(); }).observe(stage);
+    addEventListener('scroll', () => { rect = stage.getBoundingClientRect(); }, { passive: true });
+
+    const toSvg = (cx: number, cy: number) => {
+      const s = sc(vb), ox = (rect.width * s - vb.w) / 2, oy = (rect.height * s - vb.h) / 2;
+      return { x: vb.x - ox + (cx - rect.left) * s, y: vb.y - oy + (cy - rect.top) * s };
+    };
+    const zoomAt = (f: number, cx?: number, cy?: number, immediate = false) => {
+      const p = toSvg(cx ?? rect.left + rect.width / 2, cy ?? rect.top + rect.height / 2);
+      const w = Math.min(home.w * 1.2, Math.max(home.w / 180, vb.w / f));
       const k = w / vb.w;
       vb = { x: p.x - (p.x - vb.x) * k, y: p.y - (p.y - vb.y) * k, w, h: vb.h * k };
-      apply();
+      apply(immediate);
     };
-    // Zoom proportional to the scroll amount: a mouse wheel (deltaY ~100) gives a step of ~1.25×, a touchpad (many small
-    // events) a fine smooth zoom; pinching on a touchpad (ctrlKey) is more sensitive. (#165)
+    commit();
+
+    // Zoom proportional to scroll amount: mouse wheel (~100 px) gives ~1.25x, trackpad smooth zoom, ctrlKey pinch faster.
     stage.addEventListener('wheel', (e) => {
       e.preventDefault();
       let d = e.deltaY;
-      if (e.deltaMode === 1) d *= 33; else if (e.deltaMode === 2) d *= 300;   // lines / pages → px
+      if (e.deltaMode === 1) d *= 33; else if (e.deltaMode === 2) d *= 300;
       d = Math.max(-120, Math.min(120, d));
       zoomAt(Math.exp(-d * (e.ctrlKey ? 0.012 : 0.0022)), e.clientX, e.clientY);
     }, { passive: false });
 
+    // Prevent native link drag while dragging with mouse
+    stage.addEventListener('dragstart', (e) => e.preventDefault());
+
     // drag to pan (mouse + one finger), pinch to zoom (two fingers)
-    const pts = new Map<number, { x: number; y: number }>();
-    let moved = 0, pinch = 0;
-    stage.addEventListener('pointerdown', (e) => { pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = 0; });
+    stage.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (pts.size === 0) {
+        moved = 0; dragged = false; suppressClick = false;
+        startPos = { x: e.clientX, y: e.clientY };
+      }
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      rect = stage.getBoundingClientRect(); clearTimeout(idle);
+    });
+    const up = (e: PointerEvent) => {
+      try { if (stage.hasPointerCapture(e.pointerId)) stage.releasePointerCapture(e.pointerId); } catch { /* ok */ }
+      if (!pts.has(e.pointerId)) return;
+      pts.delete(e.pointerId);
+      if (pts.size < 2) pinch = 0;
+      if (!pts.size) {
+        stage.classList.remove('dragging');
+        if (dragged) {
+          suppressClick = true;
+          window.setTimeout(() => { suppressClick = false; }, 120);
+          dragged = false;
+        }
+        if (stage.classList.contains('gesture')) { clearTimeout(idle); idle = window.setTimeout(commit, 60); }
+      }
+    };
     stage.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'mouse' && e.buttons === 0) { up(e); return; }
       const prev = pts.get(e.pointerId);
       if (!prev) return;
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pts.size === 2) {
-        const [a, b] = [...pts.values()];
-        const d = Math.hypot(a.x - b.x, a.y - b.y);
-        if (pinch) zoomAt(d / pinch, (a.x + b.x) / 2, (a.y + b.y) / 2);
-        pinch = d; moved += 10;
+        const [p1, p2] = [...pts.values()];
+        const d = Math.hypot(p1.x - p2.x, p1.y - p2.y);
+        if (pinch) zoomAt(d / pinch, (p1.x + p2.x) / 2, (p1.y + p2.y) / 2);
+        pinch = d; moved += 10; dragged = true; suppressClick = true;
+        stage.classList.add('dragging');
         return;
       }
-      const { s } = toSvg(e.clientX, e.clientY);
+      const s = sc(vb);
       const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
       moved += Math.abs(dx) + Math.abs(dy);
-      if (moved > 4) { stage.setPointerCapture(e.pointerId); vb.x -= dx * s; vb.y -= dy * s; apply(); }
+      const dist = Math.hypot(e.clientX - startPos.x, e.clientY - startPos.y);
+      if (moved > 5 || dist > 5) {
+        dragged = true; suppressClick = true;
+        stage.classList.add('dragging');
+        try { if (!stage.hasPointerCapture(e.pointerId)) stage.setPointerCapture(e.pointerId); } catch { /* synthetic event */ }
+        vb.x -= dx * s; vb.y -= dy * s; apply();
+      }
     });
-    const up = (e: PointerEvent) => { pts.delete(e.pointerId); if (pts.size < 2) pinch = 0; };
     stage.addEventListener('pointerup', up);
     stage.addEventListener('pointercancel', up);
-    stage.addEventListener('click', (e) => { if (moved > 4) { e.preventDefault(); e.stopPropagation(); } }, true);
+    // Touch pointers are implicitly captured by the SVG wedge under the finger; when stage takes capture after 5 px,
+    // the wedge emits lostpointercapture which bubbles here – ignore child targets so one-finger panning continues.
+    stage.addEventListener('lostpointercapture', (e) => { if (e.target === stage) up(e); });
+    window.addEventListener('blur', () => {
+      if (!pts.size) return;
+      pts.clear(); pinch = 0; dragged = false;
+      stage.classList.remove('dragging');
+      commit();
+    });
+    stage.addEventListener('click', (e) => {
+      if (dragged || suppressClick) {
+        e.preventDefault(); e.stopPropagation();
+        suppressClick = false;
+      }
+    }, true);
 
-    document.querySelectorAll<HTMLButtonElement>('.fan-btns button').forEach((b) =>
-      b.addEventListener('click', () => { const z = Number(b.dataset.z); if (z) zoomAt(z); else { vb = { ...home }; apply(); } })
+    const hdr = document.querySelector<HTMLElement>('.site-header');
+    const syncHdr = () => {
+      if (hdr) document.documentElement.style.setProperty('--hdr-h', `${hdr.offsetHeight}px`);
+    };
+    syncHdr();
+    if (hdr) new ResizeObserver(syncHdr).observe(hdr);
+
+    const fanBar = document.querySelector<HTMLElement>('.fan-bar');
+    const toolsBtn = document.querySelector<HTMLButtonElement>('.fan-tools-btn');
+    toolsBtn?.addEventListener('click', () => {
+      const open = fanBar?.classList.toggle('tools-open') ?? false;
+      toolsBtn.setAttribute('aria-expanded', String(open));
+    });
+
+    const fanHelp = document.querySelector<HTMLDetailsElement>('.fan-help');
+    const clampHelp = () => {
+      const box = fanHelp?.querySelector<HTMLElement>('p');
+      if (!fanHelp?.open || !box) return;
+      box.style.left = '0px';
+      box.style.right = 'auto';
+      const r = box.getBoundingClientRect();
+      const pad = 12;
+      let shift = 0;
+      if (r.right > window.innerWidth - pad) shift = (window.innerWidth - pad) - r.right;
+      if (r.left + shift < pad) shift = pad - r.left;
+      if (shift !== 0) box.style.left = `${Math.round(shift)}px`;
+    };
+    fanHelp?.addEventListener('toggle', clampHelp);
+    addEventListener('resize', clampHelp, { passive: true });
+    document.addEventListener('click', (e) => {
+      if (fanHelp?.open && !fanHelp.contains(e.target as Node)) fanHelp.open = false;
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('.fan-btns button, .fan-quick button').forEach((b) =>
+      b.addEventListener('click', () => {
+        const z = Number(b.dataset.z);
+        if (z) zoomAt(z, undefined, undefined, true);
+        else { vb = { ...home }; apply(true); }
+      }),
     );
 
     // search: zoom to the ancestor's segment and highlight it
-    const norm = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+    const norm = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     document.querySelector('.fan-search')!.addEventListener('submit', (e) => {
       e.preventDefault();
       const q = norm((e.currentTarget as HTMLFormElement).querySelector('input')!.value.trim());
       if (!q) return;
-      svg.querySelectorAll('.fan-links a.hit').forEach((a) => a.classList.remove('hit'));
-      const hits = [...svg.querySelectorAll<SVGAElement>('.fan-links a')].filter((a) => norm(a.querySelector('title')?.textContent ?? '').includes(q));
+      svg.querySelectorAll('.fan-links a.hit').forEach((x) => x.classList.remove('hit'));
+      const hits = [...svg.querySelectorAll<SVGAElement>('.fan-links a')].filter((x) =>
+        norm(x.dataset.label ?? x.getAttribute('aria-label') ?? x.querySelector('title')?.textContent ?? '').includes(q),
+      );
       if (!hits.length) return;
-      hits.forEach((a) => a.classList.add('hit'));
+      hits.forEach((x) => x.classList.add('hit'));
       const bb = (hits[0].lastElementChild as SVGGraphicsElement).getBBox();
       const w = Math.max(bb.width, bb.height) * 7;
       vb = { x: bb.x + bb.width / 2 - w / 2, y: bb.y + bb.height / 2 - w / 2, w, h: w };
-      apply();
+      apply(true);
+      if (fanBar?.classList.contains('tools-open')) {
+        fanBar.classList.remove('tools-open');
+        toolsBtn?.setAttribute('aria-expanded', 'false');
+      }
     });
   </script>
 </Base>

@@ -1,0 +1,22 @@
+# Template – tools/export_web.py builds web/apache.htaccess from it (fingerprint(s) from data/website.json),
+# and `npm run prepare-apache` copies it into dist/.htaccess. Do not edit by hand. For standard Apache hosting
+# (FTP/SFTP, NAS Web Station).
+# Light sign-in: the login page stores a SHA-256 fingerprint of the answer to the family question in the cookie
+# "genealogy" and Apache compares it here. The answer itself is neither here nor in the browser.
+# Intentionally without <IfModule>: if the host lacks mod_rewrite or ignores .htaccess rewrites, the site fails
+# closed (HTTP 500) instead of becoming public. Verify the gate with `npm run verify -- --url https://…`.
+Options -Indexes
+AddDefaultCharset utf-8
+ErrorDocument 401 /login.html
+ErrorDocument 404 /404.html
+
+RewriteEngine On
+# the login page is always available
+RewriteRule ^login\.html$ - [L,E=GENEALOGY_LOGIN:1]
+{{GATE}}
+
+<IfModule mod_headers.c>
+  Header always set X-Robots-Tag "noindex, nofollow"
+  Header always set Cache-Control "no-store" env=GENEALOGY_LOGIN
+  Header always set Cache-Control "no-store" env=REDIRECT_GENEALOGY_LOGIN
+</IfModule>

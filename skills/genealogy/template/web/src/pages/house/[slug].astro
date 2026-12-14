@@ -1,0 +1,339 @@
+---
+import 'leaflet/dist/leaflet.css';
+import Base from '../../layouts/Base.astro';
+import Medal from '../../components/Medal.astro';
+import Record from '../../components/Record.astro';
+import { houses, houseBySlug, lines, people, records, config, dateKey, href, life } from '../../lib/data.js';
+import { dimensions } from '../../lib/dimensions.js';
+import { isCzechMap } from '../../lib/cenia50.js';
+
+export function getStaticPaths() {
+  return houses.map((h) => ({ params: { slug: h.slug } }));
+}
+
+const h = houseBySlug[Astro.params.slug];
+const line = h.lineSlug ? lines[h.lineSlug] : null;
+const czech = isCzechMap(config);
+const byBirth = (slug) => life(people[slug]).by ?? 9999;
+const residents = [...new Set(h.people ?? [])].filter((s) => people[s]).sort((a, b) => byBirth(a) - byBirth(b));
+const houseRecords = [...new Set(h.records ?? [])].filter((k) => records[k]).sort((a, b) => dateKey(records[a].date) - dateKey(records[b].date));
+
+const hasCoords = h.lat != null && h.lon != null;
+const osmUrl = hasCoords ? `https://www.openstreetmap.org/?mlat=${h.lat}&mlon=${h.lon}#map=18/${h.lat}/${h.lon}` : null;
+const googleUrl = hasCoords ? `https://www.google.com/maps/search/?api=1&query=${h.lat},${h.lon}` : null;
+const mapyUrl = czech && hasCoords
+  ? `https://mapy.cz/zakladni?x=${h.lon}&y=${h.lat}&z=18&source=coor&id=${h.lon}%2C${h.lat}`
+  : null;
+const mapyAerialUrl = czech && hasCoords
+  ? `https://mapy.cz/letecka?x=${h.lon}&y=${h.lat}&z=18&source=coor&id=${h.lon}%2C${h.lat}`
+  : null;
+const houseLabel = h.house_no ? `${h.village} no. ${h.house_no}` : (h.title || h.village);
+const livePayload = hasCoords
+  ? JSON.stringify({ lat: h.lat, lon: h.lon, title: houseLabel, addr: h.address || h.village, czech })
+  : null;
+---
+<Base title={h.title} description={h.description || `${h.title} – ancestral house`}>
+  <div class="crumbs" data-pagefind-ignore>
+    <a href="/houses/">Houses</a>
+    <span>→</span>
+    {h.villageSlug ? <a href={href.village(h.villageSlug)}>{h.village}</a> : <span>{h.village}</span>}
+    {h.house_no && <><span>→</span><span>no. {h.house_no}</span></>}
+  </div>
+
+  <h1>{h.title}</h1>
+  {h.description && <p class="lead">{h.description}</p>}
+
+  <div class="chips">
+    {line && <a class="chip" href={href.line(line.slug)}><span class="dot" style={`background:${line.color}`}></span>{line.name} line</a>}
+    {h.building_type && <span class="chip">{h.building_type}</span>}
+    {h.building_type_hist && <span class="chip">Historically: {h.building_type_hist}</span>}
+    <span class={`chip ${h.standing_today ? 'st-doc' : 'st-unk'}`}>{h.standing_today ? 'standing today' : 'no longer standing'}</span>
+    {h.villageSlug && <a class="chip" href={href.village(h.villageSlug)}>Village chronicle: {h.village} →</a>}
+  </div>
+
+  {(h.address || h.alt_house_no?.length > 0 || hasCoords) && (
+    <section class="card house-info">
+      <div class="house-info-text">
+        {h.address && <div><strong>{czech ? 'Address (RÚIAN):' : 'Address:'}</strong> {h.address}</div>}
+        {h.alt_house_no?.length > 0 && (
+          <div><strong>Previous house {h.alt_house_no.length === 1 ? 'number' : 'numbers'}:</strong> no. {h.alt_house_no.join(', ')}{h.house_no ? ` (today no. ${h.house_no})` : ''}</div>
+        )}
+        {hasCoords && (
+          <div class="small muted">Coordinates: {h.lat.toFixed(6)}, {h.lon.toFixed(6)}</div>
+        )}
+      </div>
+      <div class="house-info-links">
+        {hasCoords && <a class="btn" href={`/map/#house=${h.slug}`}>Show on the family map →</a>}
+        {osmUrl && <a class="btn quiet" href={osmUrl} target="_blank" rel="noopener">OpenStreetMap ↗</a>}
+        {googleUrl && <a class="btn quiet" href={googleUrl} target="_blank" rel="noopener">Google Maps ↗</a>}
+        {mapyUrl && <a class="btn quiet" href={mapyUrl} target="_blank" rel="noopener">Mapy.cz (map) ↗</a>}
+        {mapyAerialUrl && <a class="btn quiet" href={mapyAerialUrl} target="_blank" rel="noopener">Mapy.cz (aerial) ↗</a>}
+        {czech && <a class="btn quiet" href="https://ags.cuzk.gov.cz/archiv/" target="_blank" rel="noopener">ČÚZK Archive Maps ↗</a>}
+      </div>
+    </section>
+  )}
+
+  {(h.architectural_note || h.maps?.length > 0) && (
+    <>
+      <h2>Building history and maps across time</h2>
+      {h.architectural_note && (
+        <div class="note"><p>{h.architectural_note}</p></div>
+      )}
+      {h.maps?.length > 0 && (
+        <div class="docs house-maps" style="margin-top:1rem">
+          {h.maps.map((m) => (
+            <figure>
+              {m.year && <span class="house-yr">{m.year}</span>}
+              <a
+                href={m.full ? `/full/${m.img}.jpg` : `/img/${m.img}.jpg`}
+                target="_blank"
+                rel="noopener"
+                data-lb="map"
+                data-lb-title={`${houseLabel}${m.year ? ` (${m.year})` : ''}`}
+                data-lb-src={m.full ? `/full/${m.img}.jpg` : `/img/${m.img}.jpg`}
+                data-lb-preview={`/img/${m.img}.jpg`}
+              >
+                <img src={`/img/${m.img}.jpg`} alt={m.caption || h.title} loading="lazy" {...dimensions(m.img)} />
+              </a>
+              <figcaption>
+                {m.caption}
+                {m.source && <span class="house-source">Source: {m.source}</span>}
+              </figcaption>
+            </figure>
+          ))}
+        </div>
+      )}
+    </>
+  )}
+
+  {h.maps?.length >= 2 && (() => {
+    const overlaySet = new Set(h.overlayMaps ?? []);
+    const ovList = h.maps.filter((m) => overlaySet.has(m.img));
+    const first = ovList.length >= 2 ? ovList[0] : h.maps[0];
+    const last = ovList.length >= 2 ? ovList[ovList.length - 1] : h.maps[h.maps.length - 1];
+    const startOverlay = overlaySet.has(first.img) && overlaySet.has(last.img) && first.img !== last.img;
+    const labelOf = (m) => `${m.year ? `${m.year} – ` : ''}${m.caption || m.img}`;
+    return (
+      <section class="card house-cmp" data-house-cmp data-overlay-imgs={JSON.stringify([...overlaySet])}>
+        <div class="house-cmp-head">
+          <h3>Compare two maps</h3>
+          <p class="small muted" data-cmp-hint>
+            {startOverlay
+              ? 'Choose two maps with the same extent and drag the slider to blend between them.'
+              : 'Choose any two maps to compare them side by side.'}
+          </p>
+        </div>
+        <div class="house-cmp-ctl">
+          <select data-cmp-a aria-label="First map">
+            {h.maps.map((m) => (
+              <option value={m.img} data-t={labelOf(m)} selected={m.img === first.img}>{m.year || m.layer || m.img}</option>
+            ))}
+          </select>
+          <label class="house-cmp-range-wrap" data-cmp-range-wrap hidden={!startOverlay}>
+            <span class="small muted">Blend</span>
+            <input type="range" min="0" max="100" value="50" data-cmp-r aria-label="Map blend opacity" />
+          </label>
+          <select data-cmp-b aria-label="Second map">
+            {h.maps.map((m) => (
+              <option value={m.img} data-t={labelOf(m)} selected={m.img === last.img}>{m.year || m.layer || m.img}</option>
+            ))}
+          </select>
+        </div>
+        <div class={`house-cmp-box${startOverlay ? '' : ' house-cmp-side'}`} data-cmp-box>
+          <img data-cmp-ia src={`/img/${first.img}.jpg`} alt={first.caption || h.title} loading="lazy" {...dimensions(first.img)} />
+          <img data-cmp-ib src={`/img/${last.img}.jpg`} alt={last.caption || h.title} loading="lazy" style={startOverlay ? 'opacity:0.5' : undefined} {...dimensions(last.img)} />
+        </div>
+        <div class="house-cmp-names small muted">
+          <span data-cmp-na>{labelOf(first)}</span>
+          <span data-cmp-nb>{labelOf(last)}</span>
+        </div>
+      </section>
+    );
+  })()}
+
+  {livePayload && (
+    <>
+      <h2>{czech ? 'Location on maps (1836–today)' : 'Location on the map'}</h2>
+      <p class="small muted">
+        {czech
+          ? 'Use the layer switcher in the top right to compare historical military surveys (1836–1880), 1953 aerial imagery, modern ČÚZK orthophotos, cadastral parcels, and OpenStreetMap.'
+          : 'Use the layer switcher in the top right to switch between OpenStreetMap and satellite imagery.'}
+      </p>
+      <div class="house-live-map" data-house-map={livePayload}></div>
+    </>
+  )}
+
+  {h.photos?.length > 0 && (
+    <>
+      <h2>Photographs</h2>
+      <div class="docs">
+        {h.photos.map((ph) => ph.pair ? (
+          <figure class="pair-card">
+            <div class="pair-imgs">
+              {[ph, ph.pair].map((x, idx) => (
+                <a
+                  href={x.full ? `/full/${x.img}.jpg` : `/img/${x.img}.jpg`}
+                  target="_blank"
+                  rel="noopener"
+                  class="pair-link"
+                  data-lb="doc"
+                  data-lb-title={`${x.date ? `${x.date} – ` : ''}${x.caption || h.title}`}
+                  data-lb-src={x.full ? `/full/${x.img}.jpg` : `/img/${x.img}.jpg`}
+                  data-lb-preview={`/img/${x.img}.jpg`}
+                >
+                  <img src={`/img/${x.img}.jpg`} alt={x.caption || h.title} loading="lazy" {...dimensions(x.img)} />
+                  <span class="pair-tag">{idx === 0 ? 'then' : 'now'}</span>
+                </a>
+              ))}
+            </div>
+            <figcaption>
+              {ph.date && <strong>{ph.date}: </strong>}{ph.caption}
+              {ph.pair.caption && <><br /><span class="muted">{ph.pair.date && <strong>{ph.pair.date}: </strong>}{ph.pair.caption}</span></>}
+              {ph.source && <span class="house-source">Source: {ph.source}</span>}
+            </figcaption>
+          </figure>
+        ) : (
+          <figure>
+            <a
+              href={ph.full ? `/full/${ph.img}.jpg` : `/img/${ph.img}.jpg`}
+              target="_blank"
+              rel="noopener"
+              data-lb="doc"
+              data-lb-title={`${ph.date ? `${ph.date} – ` : ''}${ph.caption || h.title}`}
+              data-lb-src={ph.full ? `/full/${ph.img}.jpg` : `/img/${ph.img}.jpg`}
+              data-lb-preview={`/img/${ph.img}.jpg`}
+            >
+              <img src={`/img/${ph.img}.jpg`} alt={ph.caption || h.title} loading="lazy" {...dimensions(ph.img)} />
+            </a>
+            <figcaption>
+              {ph.date && <strong>{ph.date}: </strong>}{ph.caption}
+              {ph.source && <span class="house-source">Source: {ph.source}</span>}
+            </figcaption>
+          </figure>
+        ))}
+      </div>
+    </>
+  )}
+
+  {residents.length > 0 && (
+    <>
+      <h2>Who lived here ({residents.length})</h2>
+      <div class="medals">
+        {residents.map((s) => <Medal slug={s} showRel />)}
+      </div>
+    </>
+  )}
+
+  {houseRecords.length > 0 && (
+    <>
+      <h2>Register and census records ({houseRecords.length})</h2>
+      <div class="recs">
+        {houseRecords.map((k) => <Record id={k} showPeople />)}
+      </div>
+    </>
+  )}
+
+  <div class="next-step">
+    <p>
+      <a class="btn" href="/houses/">All houses →</a>
+      {hasCoords && <a class="btn quiet" href={`/map/#house=${h.slug}`}>Show on the map →</a>}
+      {h.villageSlug && <a class="btn quiet" href={href.village(h.villageSlug)}>Village chronicle: {h.village} →</a>}
+    </p>
+  </div>
+</Base>
+
+<script>
+  const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+  async function initHouseMap(el: HTMLElement) {
+    if (el.dataset.mapInit) return;
+    el.dataset.mapInit = '1';
+    const { default: L } = await import('leaflet');
+    const { createMapLayers, attachCadastreHint } = await import('../../lib/cenia50.js');
+    const { lat, lon, title, addr, czech } = JSON.parse(el.dataset.houseMap!);
+    const touch = window.matchMedia('(pointer: coarse)').matches;
+    const map = L.map(el, { scrollWheelZoom: false, dragging: !touch, tap: false }).setView([lat, lon], 16);
+    const hint = L.DomUtil.create('div', 'fmap-hint', el);
+    hint.textContent = touch
+      ? 'Use two fingers to move the map'
+      : `Hold ${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'} and scroll to zoom`;
+    let timer = 0;
+    const showHint = () => { hint.classList.add('on'); clearTimeout(timer); timer = window.setTimeout(() => hint.classList.remove('on'), 1200); };
+    el.addEventListener('wheel', (e) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const p = map.mouseEventToContainerPoint(e as unknown as MouseEvent);
+        map.setZoomAround(p, map.getZoom() + (e.deltaY < 0 ? 1 : -1));
+      } else showHint();
+    }, { passive: false });
+    if (touch) {
+      el.addEventListener('touchstart', (e) => { if (e.touches.length > 1) map.dragging.enable(); else map.dragging.disable(); }, { passive: true });
+      el.addEventListener('touchmove', (e) => { if (e.touches.length === 1) showHint(); }, { passive: true });
+      el.addEventListener('touchend', () => map.dragging.disable(), { passive: true });
+    }
+    const { defaultLayer, baseLayers, overlays } = createMapLayers(L, { czech: Boolean(czech) });
+    defaultLayer.addTo(map);
+    L.control.layers(baseLayers, overlays).addTo(map);
+    if (czech) attachCadastreHint(map, overlays, L);
+    const icon = L.divIcon({
+      className: 'fmap-house-icon',
+      html: '<div class="fmap-house-pin"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3L2 11h3v9h6v-6h2v6h6v-9h3L12 3z"/></svg></div>',
+      iconSize: [28, 28],
+      iconAnchor: [14, 14],
+    });
+    L.marker([lat, lon], { icon }).addTo(map).bindPopup(`<strong>${esc(title)}</strong><br>${esc(addr)}`).openPopup();
+  }
+
+  for (const cmp of document.querySelectorAll<HTMLElement>('[data-house-cmp]')) {
+    const a = cmp.querySelector<HTMLSelectElement>('[data-cmp-a]');
+    const b = cmp.querySelector<HTMLSelectElement>('[data-cmp-b]');
+    const ia = cmp.querySelector<HTMLImageElement>('[data-cmp-ia]');
+    const ib = cmp.querySelector<HTMLImageElement>('[data-cmp-ib]');
+    const r = cmp.querySelector<HTMLInputElement>('[data-cmp-r]');
+    const rangeWrap = cmp.querySelector<HTMLElement>('[data-cmp-range-wrap]');
+    const box = cmp.querySelector<HTMLElement>('[data-cmp-box]');
+    const hint = cmp.querySelector<HTMLElement>('[data-cmp-hint]');
+    const na = cmp.querySelector<HTMLElement>('[data-cmp-na]');
+    const nb = cmp.querySelector<HTMLElement>('[data-cmp-nb]');
+    const overlaySet = new Set<string>(JSON.parse(cmp.dataset.overlayImgs || '[]'));
+    if (!a || !b || !ia || !ib || !box) continue;
+
+    const update = () => {
+      const oa = a.selectedOptions[0];
+      const ob = b.selectedOptions[0];
+      ia.src = `/img/${a.value}.jpg`;
+      ib.src = `/img/${b.value}.jpg`;
+      if (na) na.textContent = oa?.dataset.t || '';
+      if (nb) nb.textContent = ob?.dataset.t || '';
+      const canBlend = overlaySet.has(a.value) && overlaySet.has(b.value) && a.value !== b.value;
+      box.classList.toggle('house-cmp-side', !canBlend);
+      if (rangeWrap) rangeWrap.hidden = !canBlend;
+      if (hint) {
+        hint.textContent = canBlend
+          ? 'Choose two maps with the same extent and drag the slider to blend between them.'
+          : 'Choose any two maps to compare them side by side.';
+      }
+      ib.style.opacity = canBlend && r ? String(Number(r.value) / 100) : '';
+    };
+
+    a.addEventListener('change', update);
+    b.addEventListener('change', update);
+    r?.addEventListener('input', () => {
+      if (!box.classList.contains('house-cmp-side')) ib.style.opacity = String(Number(r.value) / 100);
+    });
+  }
+
+  for (const el of document.querySelectorAll<HTMLElement>('.house-live-map')) {
+    if ('IntersectionObserver' in window) {
+      const io = new IntersectionObserver((entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          io.disconnect();
+          initHouseMap(el);
+        }
+      }, { rootMargin: '250px' });
+      io.observe(el);
+    } else {
+      initHouseMap(el);
+    }
+  }
+</script>

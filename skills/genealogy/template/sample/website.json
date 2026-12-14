@@ -8,8 +8,11 @@
  },
  "gate": {
   "intro": "This website is only for family and relatives.",
-  "question": "What trade did the Nováks of Holice practise? (sample – answer: blacksmith)",
-  "answer": "blacksmith"
+  "question": "What trade did the Nováks of Holice practise? (sample – answer: blacksmith or smith)",
+  "answer": [
+   "blacksmith",
+   "smith"
+  ]
  },
  "home": {
   "heading": "The blacksmiths of Holice and their 260 ancestors",

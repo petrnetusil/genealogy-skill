@@ -3,11 +3,11 @@
 
 Archives change addresses and APIs without notice. The check runs every tool on a fixed, known volume (reading + one
 small image) in a temporary folder – it does not touch the project data – and prints what works and what does not.
-The checked portals are the ones with ready-made tools (currently Czech, Austrian, Slovak and international ones);
-add your own country's tools to CHECKS.
+The checked portals are the ones with ready-made tools (currently Czech, Austrian, Slovak, Hungarian, German, and
+international ones); add your own country's tools to CHECKS.
 
 Usage (from the project root or from the skill folder):
-  health.py                 all checks (~30 requests, about a minute)
+  health.py                 all checks (~35 requests, about a minute)
   health.py --quick         without downloading images
   health.py --only aron,portafontium
                             only selected portals (names see the output)
@@ -15,17 +15,27 @@ Exit code 1 = at least one check failed. If a portal fails, try again in a while
 if the error persists, the API has changed – fix the tool and note it in notes_for_skill.md.
 
 Taken over from zbysekvoda/rodokmen-plus@096315a (Zbyšek Voda, MIT), adapted: only portals and tools we have and that
-allow scripts (no SOA Třeboň, eBadatelna, MZA, ZA Opava – forbidden in polite.py; no IPR Praha, VadeMeCum,
-Litoměřice, Mauthausen, RÚIAN/OSM), Slovakiana without downloading an image (content.slovakiana.sk has Disallow in
+allow scripts (no SOA Třeboň, eBadatelna, MZA, ZA Opava, digi.ahmp.cz – forbidden in polite.py; no IPR Praha,
+VadeMeCum, Litoměřice, Mauthausen), Slovakiana without downloading an image (content.slovakiana.sk has Disallow in
 robots.txt). Network through our brake tools/polite.py. Databases of victims and prisoners are only checked for a
 responding server unless the user has given consent (consent.py) – the check never confirms consent.
 """
-import os, re, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
 for _s in (sys.stdout, sys.stderr):   # UTF-8 output on Windows too without -X utf8
     if hasattr(_s, "reconfigure"):
         _s.reconfigure(encoding="utf-8", errors="replace")
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # -I does not add the script folder by itself
-import polite; polite.install()   # shared rate limit for archive websites (polite.py)
+import polite; polite.install()   # noqa: E402 – shared rate limit for archive websites (polite.py)
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 PY = [sys.executable, "-I", "-X", "utf8"]
@@ -38,14 +48,17 @@ CHECKS = [
     ("aron", "image", ["aron_img.py", "0dfa5da8-0b8f-49f4-bc13-c2ea70fd100c", "3", "2", "{out}"], r".", "ar.jpg"),
     ("portafontium", "books of a parish", ["portafontium.py", "parish", "dolni-bela"], r"^dolni-bela-17 \|", None),
     ("portafontium", "image", ["portafontium.py", "image", "dolni-bela-17", "5", "{out}", "preview"], r"link:", "pf.jpg"),
-    ("ahmp", "volume search", ["bash", "ahmp_search.sh", "Smíchov"], r"9A79C81088C94C9DBEA2FC6758FD08E7", None),
-    ("ahmp", "image", ["ahmp_scan.py", "9A79C81088C94C9DBEA2FC6758FD08E7", "5", "{out}", "1"], r".", "ah.jpg"),
+    # Retired katalog.ahmp.cz (ahmp_search.sh / ahmp_scan.py) closed 30 Nov 2026; digi.ahmp.cz is browser-only (see polite.py).
     ("prague_police", "registration search", ["prague_police.py", "Kolar", "Josef"], r".", None),
     ("cuzk", "stable cadastre sheets", ["cuzk_maps.py", "sheets", "49.5234,14.4301"], r"TAB082018300", None),
+    ("cuzk", "RUIAN lookup", ["cuzk_maps.py", "ruian", "Chyšky"], r"WGS84:", None),
     ("cuzk", "sheet export", ["cuzk_maps.py", "export", "skici", "195567", "{out}", "0,0,1,1", "400"], r"400×", "cz.jpg"),
+    ("narp", "archival fonds search", ["narp.py", "Holice", "5"], r"funds:\s*[1-9]", None),
     ("kramerius", "full text", ["kramerius.py", 'text_ocr:"Chyšky"', "1"], r"^found [1-9]", None),
     ("dnnt", "print search", ["dnnt.py", "search", 'text_ocr:"Chyšky"', "--max", "1"], r"found [1-9]", None),
+    ("libraries", "Czech & DNB catalogs", ["libraries.py", "Chronik"], r"Knihovny\.cz:", None),
     ("anno", "Austrian newspapers", ["anno.py", "Chischka", "1880", "1890", "1"], r"ANNOP_|anno\.onb", None),
+    ("mnl", "Hungarian tax census 1715", ["mnl.py", "search", "Taszár", "--db", "1715", "--pages", "1"], r"\[1715\]\s+\d+\s+\|", None),
     # databases of WWII victims and prisoners: a common surname, only the link format is checked, not personal data
     ("holocaust", "victims database", ["holocaust_victims.py", "search", "--surname", "Novák", "--pages", "1"],
      r"holocaust\.cz/databaze-obeti/", None),
@@ -63,13 +76,16 @@ CHECKS = [
 # search only in the browser.
 HUMAN_CHECK = {}
 # Tools that do not query the portal without the user's consent (consent.py): without consent only availability is checked.
-CONSENT = {"holocaust": ("holocaust_victims", "https://www.holocaust.cz/databaze-obeti/"),
-           "arolsen": ("arolsen", "https://collections.arolsen-archives.org/"),
-           "terezin": ("persecuted", "https://www.pamatnik-terezin.cz/databaze")}
+CONSENT = {
+    "holocaust": ("holocaust_victims", "https://www.holocaust.cz/databaze-obeti/"),
+    "arolsen": ("arolsen", "https://collections.arolsen-archives.org/"),
+    "terezin": ("persecuted", "https://www.pamatnik-terezin.cz/databaze"),
+}
 
 
 def has_consent(module):
-    import importlib, consent
+    import importlib
+    import consent
     try:
         m = importlib.import_module(module)
     except (ImportError, SystemExit):
@@ -104,11 +120,11 @@ def server_answers(url):
         return False, str(e)[:80]
 
 
-def main():
-    args = sys.argv[1:]
+def main(argv=None):
+    args = sys.argv[1:] if argv is None else argv
     if "-h" in args or "--help" in args:
-        print(__doc__)
-        sys.exit(0)
+        print(__doc__.strip())
+        return
     quick = "--quick" in args
     only = None
     if "--only" in args:
@@ -122,7 +138,8 @@ def main():
     failed = 0
     try:
         os.makedirs(os.path.join(tmp, "data"))
-        open(os.path.join(tmp, "data", "STATUS.md"), "w").close()   # tools otherwise refuse to run outside a project
+        with open(os.path.join(tmp, "data", "STATUS.md"), "w", encoding="utf-8"):
+            pass   # tools otherwise refuse to run outside a project
         shutil.copytree(TOOLS, os.path.join(tmp, "tools"), ignore=shutil.ignore_patterns("__pycache__"))
         os.makedirs(os.path.join(tmp, "out"))
         for portal, desc, cmd, pattern, img in CHECKS:

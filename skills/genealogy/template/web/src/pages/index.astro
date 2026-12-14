@@ -1,10 +1,10 @@
 ---
 import Base from '../layouts/Base.astro';
-import { stats, lines, href, config, linesTitle, earliestYear } from '../lib/data.js';
+import { stats, lines, href, config, linesTitle, earliestYear, mapPlaces } from '../lib/data.js';
+import { dimensions } from '../lib/dimensions.js';
 import Ornament from '../components/Ornament.astro';
-import fan from '../generated/fan.svg?raw';
+import ViewCards from '../components/ViewCards.astro';
 import FamilyMap from '../components/FamilyMap.astro';
-import site from '../data/site.json';
 import { frontmatter as story } from '../generated/story.md';
 const lineList = Object.values(lines).sort((a, b) => a.k - b.k);
 const home = config.home ?? {};
@@ -15,11 +15,21 @@ const cards = config.home_curiosities ?? [];
     <p class="kicker">Family chronicle</p>
     <h1>{config.title || 'Family tree'}</h1>
     <Ornament />
-    <p class="summary">{stats.ancestors} ancestors in {stats.generations} generations – from {earliestYear} to the present day.{' '}
-      {stats.documented} of them we have seen with our own eyes in the registers.</p>
+    <p class="summary">
+      {stats.ancestors > 0 ? (
+        <>
+          {stats.ancestors} ancestors in {stats.generations} generations
+          {earliestYear < 9999 ? ` – from ${earliestYear} to the present day.` : '.'}{' '}
+          {stats.documented} of them we have seen with our own eyes in the registers.
+        </>
+      ) : (
+        <>Start recording your family tree in <code>data/people.py</code> and run <code>npm run data</code>.</>
+      )}
+    </p>
     <nav class="views" aria-label="Views of the family tree">
-      <a class="view-btn primary" href="/fan/"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V11M12 11C12 7 9 4 5 4M12 11c0-4 3-7 7-7M12 15c-2-2-5-2-7-1M12 15c2-2 5-2 7-1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>Ancestor fan</a>
+      <a class="view-btn primary" href="/fan/"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(1.15) translate(-12 -12)"><path d="M9 17A3 3 0 0 1 15 17Z" fill="currentColor"/><path d="M2 17A10 10 0 0 1 22 17M5.5 17A6.5 6.5 0 0 1 18.5 17M2 17H22M16.6 12.4L19.07 9.93M12 14V7M7.4 12.4L4.93 9.93M18.01 14.51L21.24 13.17M14.49 11L15.83 7.76M9.51 11L8.17 7.76M5.99 14.51L2.76 13.17" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></g></svg>Ancestor fan</a>
       <a class="view-btn" href="/ancestors/"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5C6 4 9 4 12 6c3-2 6-2 9-.5V19c-3-1.5-6-1.5-9 .5-3-2-6-2-9-.5Z M12 6v13.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>Read as a chronicle</a>
+      <a class="view-btn" href="/timeline/"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18M5 6h9M8 10h11M4 14h8M10 17h9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>Timeline</a>
     </nav>
   </section>
 
@@ -31,7 +41,7 @@ const cards = config.home_curiosities ?? [];
         {config.hasStory && <a class="btn" href="/stories/">{config.story?.button || `Read: ${story.title}`} →</a>}
       </div>
       {home.photo && (
-        <a href={config.hasStory ? '/stories/' : `/img/${home.photo}.jpg`}><img src={`/img/${home.photo}.jpg`} alt={home.photo_caption || ''} /></a>
+        <a href={config.hasStory ? '/stories/' : `/img/${home.photo}.jpg`}><img src={`/img/${home.photo}.jpg`} alt={home.photo_caption || ''} {...dimensions(home.photo)} /></a>
       )}
     </section>
   )}
@@ -52,7 +62,7 @@ const cards = config.home_curiosities ?? [];
     <div><strong>{stats.generations}</strong>generations</div>
     <div><strong>{stats.records}</strong>register records</div>
   </div>
-  <p class="center small"><a href="/statistics/">More numbers: lifespans, names, trades, places →</a></p>
+  <p class="center"><a class="btn" href="/statistics/">More numbers – lifespans, names, trades, places →</a></p>
 
   {cards.length > 0 && (
     <>
@@ -66,9 +76,9 @@ const cards = config.home_curiosities ?? [];
     </>
   )}
 
-  {site.places.length > 0 && (
+  {mapPlaces.length > 0 && (
     <>
-      <h2>Where our ancestors lived</h2>
+      <h2>Where our ancestors came from (birthplaces)</h2>
       <FamilyMap height="420px" compact />
       <p><a href="/map/">Full map with names and a filter by line →</a></p>
     </>
@@ -89,6 +99,9 @@ const cards = config.home_curiosities ?? [];
   )}
 
   <h2>Family tree</h2>
-  <div class="fan-preview"><a class="cover" href="/fan/" aria-label="Open the ancestor fan full screen"></a><Fragment set:html={fan} /></div>
-  <p><a class="btn" href="/fan/">Open the ancestor fan full screen →</a> <a href="/ancestors/" style="margin-left:1rem">or the list of all ancestors</a></p>
+  <div class="fan-preview" data-pagefind-ignore>
+    <a class="cover" href="/fan/" aria-label="Open the ancestor fan full screen"></a>
+    <img src="/fan-preview.svg" alt="Ancestor fan – preview" loading="lazy" decoding="async" width="560" height="560" />
+  </div>
+  <ViewCards />
 </Base>

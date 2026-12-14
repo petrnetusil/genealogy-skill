@@ -12,8 +12,9 @@ This guide is country-neutral. Archive portals, closing periods and local peculi
 | **I** | index | *Index*, *Register*, *table (décennale)*, *klapper / tafel*, *rejstřík* | name → date / page | quick search; **indexes are incomplete** – a name missing from an index proves nothing until you have read it column by column (Reading the script) |
 | **C** | census / household lists | *Seelenbuch / Status animarum*, *Volkszählung*, *recensement*, *bevolkingsregister / volkstelling*, *sčítání lidu* | whole households with ages or birth dates, origin, religion, trade | puts a family together in one place and year |
 
-In the data, record kinds are `B`, `M`, `D`, `C` and `O` (other source); index entries are recorded with the kind
-of event they point to and a note that it is an index (copy, not the original).
+In the data, record kinds are `B` (birth/baptism), `M` (marriage), `D` (death/burial), `C` (census), `I` (index),
+`U` (urbarium / land register), and `O` (other source). An index entry alone is a copy, not the original register —
+verify it in the book before marking a person `doc`.
 
 **Church vs. civil registers.** Churches kept registers from the 16th–17th century (Catholic registers became
 general after the Council of Trent, 1563; Protestant ones often earlier). The state took over at different times:
@@ -72,7 +73,9 @@ not online yet.
 3. **Index first, then the book.** An index by letters and years gives page/folio; estimate the image (image ≈
    folio × 1 to 2) and adjust. Older indexes are sometimes off by 1–4 pages – if the entry is not on the stated
    page, look around. The offset "image – page" changes within a book (inserted leaves, missing pages).
-   **Never guess the offset:** read "pag./fol." on 2–3 images, compute it, then jump (it can be +1, +2, or −19).
+   **Never guess the offset:** read "pag./fol." on 2–3 images and interpolate with `tools/folio.py`:
+   `python3 -I tools/folio.py 14=5r 31=13v 52=24r 20r` (or `--page` for plain page numbers) — it handles non-linear
+   offsets across inserted or missing leaves cleanly.
    For books **refoliated later**, the index refers to the original handwritten leaf number (top right), not the
    archive's foliation. If the page numbers "do not fit", look for another (ink) pagination or a second series for
    the same years (e.g. a Latin and a German series in one book).
@@ -129,7 +132,43 @@ the market town's section; the village's section was on images 380–405).
 6. **Separate village books:** large parishes kept separate books for some villages. Search by the village of
    residence as well, and **"not found" counts only for a book that covers the village**.
 
+## Native resolution and mandatory visual inspection
+- **Always download and read at native full resolution** (e.g. ARON level `0`, original archive scans — never low-res
+  browser screenshots or viewer thumbnails). If a portal blocks direct download, give the user a direct download link
+  so they can save the native image into `work/`.
+- **Visually inspect every output image** before moving on: `crops/<key>.jpg`, `sources/<key>.jpg`, and
+  `work/frame_<key>.jpg`. Verify there is:
+  - zero browser UI, Zoomify minimap, scrollbars, toolbars, or wide black borders (`tools/check.py` also flags
+    suspicious crop borders via `crop_checks.py`),
+  - zero clipped letters, dates, column headings, margin notes, or godparents.
+- **Frame edge warning:** if `tools/frame.py` warns that a frame touches a crop edge (`< 0.01`), widen the crop first
+  so the text has breathing room, then redraw and visually check `work/frame_<key>.jpg`.
+
 ## Reading the script
+
+### 4-step diagnostics for hard-to-read entries
+Whenever an entry produces multiple `[…]` gaps, uncertain names, or faded strokes, work through all 4 steps before
+giving up or guessing:
+1. **Resolution check:** inspect pixel size with `magick identify <image>`. Readable cursive needs a floor of
+   **~25 px per line of text**. Never try to read a whole double-page spread as one scaled-down image — split it into
+   single pages or entry crops (`tools/verify.py` splits an entry into two halves).
+2. **Contrast & narrow grayscale strips:** cut narrow **3–4 line grayscale strips** with mild stretch and upscaling:
+   `magick crop.jpg -colorspace Gray -contrast-stretch 2%x30% -resize 125% strip.jpg`. Enlarge disputed individual
+   words **200–300%** (and age/year digits **4–8×**). For **show-through from the reverse side**, use **only**
+   `-level 22%,60%` (avoid aggressive contrast stretching that darkens bleed-through). For badly faded or stained
+   leaves use `tools/enhance.py --strips N` (background division per strip). Never declare a page blank or an entry
+   missing before trying contrast.
+3. **Mandatory same-page scribe-alphabet comparison:** for every reading with `< ~85%` confidence, every `(?)`, and
+   every key place or surname, locate unambiguous occurrences of the disputed letter(s) written by the **same clerk on
+   the same page** (or adjacent leaf), compare strokes directly, and **log the letter comparison in the record's
+   `summary` (or research note)**. Before overwriting an earlier consensus reading of a surname or place, stack 3–5
+   occurrences vertically and compare them side by side.
+4. **Manor / index / holding context & structured failure report:** cross-check the parish index, surrounding house
+   numbers, village names of the manor, and sibling entries. If a word remains genuinely illegible after steps 1–3,
+   keep `[…]` or `(?)` and record a concise failure note (pixel resolution checked, contrast tried, letter candidates
+   compared) instead of guessing.
+
+### Indexes, Kurrent and historical hands
 - **Read indexes column by column, not a whole double page at once.** When skimming the surname column a name is
   easily missed (a real mistake: "not in the marriage index 1686–1739" – it was there three times, and the line was
   then traced three generations further). Cut the full-resolution image into vertical strips and read each one
@@ -143,34 +182,40 @@ the market town's section; the village's section was on images 380–405).
   / "Sſt", W for V and O, C/K and G/K swapped, Dutch "Ph"/"F", French "Y"/"I"). Before writing "not under this
   letter", check the letters the clerk may have used.
 - **Kurrent (German cursive, ~1700–1940s)** – the commonest problem script in Central Europe:
-  - Long **ſ** looks like f; **e** looks like n; **h** has a loop below the line; **u** carries a hook (˘) above it
-    to distinguish it from n; **ß** is a ligature of ſ+z/s.
-  - Frequent confusions: N×R, Tr×Pe, Č×G, D×B, Sch×Ch, W×St, S×B/P/D, Z×P; final "k" written almost like "r"
-    ("-ek" looks like "-er").
+  - Long **ſ** looks like f or p; **e** looks like n; **h** has a loop below the line; **u** carries a hook (˘) above
+    it to distinguish it from n; **ß** is a ligature of ſ+z/s.
+  - **Frequent confusions:** `G×J/Z`, `E×K`, `H×Z`, `N×R`, `Tr×Pe`, `Č×G`, `D×B`, `Sch×Ch`, `W×St`, `S×B/P/D`, `Z×P`,
+    `Pf×Pl×Bl`, long `ſ×p`, final `r×s`, and final `k` written almost like `r` (`-ek` looks like `-er`).
+  - **Age and year columns:** always zoom **4–8×** (`tools/enhance.py … --enlarge 4` or
+    `magick x.jpg -filter Lanczos -resize 600% x6.jpg`) — isolated digits are misread far more often than words.
+  - **Hyphenated & split words, grammar clues:** a word or surname split across a line end (*"Urlau-" / "ber"*)
+    continues on the next line; hyphenated surnames may combine a family name with a farm name (*vulgo*). Check
+    grammatical gender and case endings (Latin/German/Czech) to distinguish a father's/mother's name from a trade or
+    village. Watch for common filler words misread as villages (*ibidem*, *hujas*, *eodem*, *allhier*, *dortselbst*,
+    *ledig*, *subditus*).
   - Latin words (names, places, *ex*, *filius*) are usually written in **Latin script** in the middle of a Kurrent
     entry – a change of script often marks a name.
-  - When unsure, **compare with the same letter elsewhere on the page written by the same hand** – even for an
-    "odd" surname. Do not complete fragments to what you are looking for ("…ssil" was *Nebosstikowi* = "to the late",
-    not the wanted surname). A word split over a line end ("Urlau-" / "ber") continues on the next line.
-  - Second reading of "(?)" at 4–6× zoom (`tools/enhance.py … --enlarge 4`, or
-    `magick x.jpg -filter Lanczos -resize 400% x4.jpg`).
+  - Do not complete fragments to what you are looking for ("…ssil" was *Nebosstikowi* = "to the late", not the wanted
+    surname).
+  - **Never use automated Kurrent HTR (e.g. TrOCR) as `doc`:** HTR output is noisy and prone to hallucinating plausible
+    names; treat it strictly as a search hint and always read the crop visually.
 - **Secretary hand / old French and Dutch hands (16th–17th c.):** "e" like "o" or "c", long ſ, "u"/"v" and "i"/"j"
   interchangeable, abbreviations with a stroke over the word (*q̄* = *que*, *ptr* = *pater*), superscript
   endings (*Joēs* = *Joannes*). Expand abbreviations only in the translation, keep them in the transcription.
-- **Faded writing** (microfilm, pencil, ballpoint): if the writing is pale or the page looks almost empty, read from
-  a crop with `--contrast` (`crop.py … --contrast`, `verify.py … --contrast`; or
-  `magick x.jpg -colorspace Gray -contrast-stretch 2%x35% x_c.jpg`). For badly faded or stained pages
-  `tools/enhance.py` makes several variants side by side; its `--strips N` mode (blur + division by the background
-  of a downscaled copy + level per strip) worked best for illegible leaves; for show-through from the reverse side
-  only raise the levels. **Do not declare a page empty or an entry not found** before trying contrast. Put the
-  contrast crop on the website and mention it in the transcription. Green-tinted image:
-  `magick x.jpg -channel G -separate -normalize x_c.jpg`.
+- **Faded writing** (microfilm, pencil, ballpoint): put the `--contrast` crop on the website and mention it in the
+  transcription. Green-tinted image: `magick x.jpg -channel G -separate -normalize x_c.jpg`.
 - **Dates:**
   - Feasts instead of dates (*Dominica*, *festum S. Joannis*): *feria* = weekday (*feria 2da* = Monday), Sundays are
     named after the introit (*Dominica Laetare* = 4th Sunday of Lent); the exact date comes from a perpetual
     (liturgical) calendar for that year (Easter moves).
   - *7bris / 7ber, 8bris, 9bris, Xbris* = September, October, November, December (not months 7–10!).
-  - *hujus* / *ejusdem (mensis)* = the same month as the previous entry.
+  - ***hujus* / *ejusdem (mensis)*** = the same month as the previous entry — **trap in inserted blocks:** when a
+    belated entry was squeezed into the page, *hujus* refers to the **last explicitly named month**, not necessarily the
+    line directly above it. When ambiguous, note both possible dates in the record and `note`.
+  - **January old-year clerical error:** in early January clerks often wrote the previous year out of habit. Always
+    check the dates of the entries directly above and below before accepting a January year.
+  - ***provisus* ≠ death date:** *provisus sacramentis* (received the last rites) is often dated one or more days
+    before death or burial; check which column holds the actual death date.
   - **French Republican calendar** (France, Belgium, Luxembourg, left bank of the Rhine, 1793–1805): "an XII",
     months *vendémiaire, brumaire, frimaire, nivôse, pluviôse, ventôse, germinal, floréal, prairial, messidor,
     thermidor, fructidor* (+ *jours complémentaires*). Convert with a concordance table; write the Gregorian date in
@@ -294,6 +339,12 @@ the market town's section; the village's section was on images 380–405).
   (folio ≈ image − the book's offset).
 - Readings by helpers (sub-agents) or by other handwriting tools are always verified by you on the image
   (four-eyes principle, SKILL.md → Helpers).
+- **Double-filmed spreads & pasted index slips:** microfilmers sometimes filmed the same double page twice in a row
+  (do not mistake it for a second entry or miscount folios), and clerks sometimes pasted loose index slips over or
+  between leaves (which hide underlying entries or shift page numbering).
+- **Town and manorial land books (`Abkhauffer` vs. `Verkhauffer`):** in early German property transfers, *Abkhauffer*
+  (or *Käufer*) is the **buyer / purchaser**, while *Verkhauffer* (*Verkäufer*) is the **seller** — double-check the
+  prefix so you never invert the generational transfer.
 - House numbers were renumbered (after fires, new building, reforms; e.g. ~1805 and 1857–1880 in the Habsburg
   lands, "alt/neu"). A different number does not mean a different family, and the same number does not mean the
   same one – keep a table house → holder by year before identifying.

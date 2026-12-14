@@ -1,0 +1,46 @@
+---
+// Links to sibling views of the ancestors: by generation (/ancestors/), fan chart (/fan/), timeline (/timeline/).
+// The current view is omitted. Dark cards with a gold arrow distinguish "go to another view" from in-page tabs.
+const { current = '' } = Astro.props;
+const icons = {
+  ancestors: '<path d="M3 5.5C6 4 9 4 12 6c3-2 6-2 9-.5V19c-3-1.5-6-1.5-9 .5-3-2-6-2-9-.5Z M12 6v13.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
+  // fan chart: semicircle by generation – root, 2 parents, 4 grandparents, 8 great-grandparents
+  fan: '<g transform="translate(12 12) scale(1.15) translate(-12 -12)"><path d="M9 17A3 3 0 0 1 15 17Z" fill="currentColor"/><path d="M2 17A10 10 0 0 1 22 17M5.5 17A6.5 6.5 0 0 1 18.5 17M2 17H22M16.6 12.4L19.07 9.93M12 14V7M7.4 12.4L4.93 9.93M18.01 14.51L21.24 13.17M14.49 11L15.83 7.76M9.51 11L8.17 7.76M5.99 14.51L2.76 13.17" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></g>',
+  timeline: '<path d="M3 20h18M5 6h9M8 10h11M4 14h8M10 17h9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>',
+};
+const views = [
+  ['ancestors', '/ancestors/', 'Ancestors by generation', 'Medallions by generation, or a structured table.'],
+  ['fan', '/fan/', 'Ancestor fan chart', 'The whole family tree in one circle – from the root to the earliest ancestors.'],
+  ['timeline', '/timeline/', 'Timeline', 'Every ancestor as a bar across time – see who could have met whom.'],
+].filter(([k]) => k !== current);
+---
+<nav class="view-cards" aria-label="Other ancestor views">
+  {views.map(([k, url, title, text]) => (
+    <a class="view-card" href={url}>
+      <span class="vc-icon"><svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true" set:html={icons[k]} /></span>
+      <span class="vc-text"><strong>{title}</strong><span>{text}</span></span>
+      <span class="vc-arrow" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+    </a>
+  ))}
+</nav>
+
+<style>
+  .view-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 1rem; margin: 1.6rem 0 0.6rem; }
+  .view-card { display: flex; align-items: center; gap: 1rem; padding: 1.15rem 1.2rem 1.15rem 1.3rem; border-radius: var(--radius, 14px); text-decoration: none;
+    background: var(--noise), radial-gradient(120% 160% at 0% 0%, #5A3A26 0%, transparent 60%), linear-gradient(160deg, #3F2A1E 0%, #2E2018 100%);
+    border: 1px solid #8A6538; box-shadow: inset 0 0 0 1px rgba(241, 217, 168, 0.08), 0 4px 14px rgba(40, 25, 15, 0.18); color: #FBF3E4;
+    transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease; }
+  .view-card:hover, .view-card:focus-visible { transform: translateY(-2px); border-color: #D9A85A; color: #FBF3E4;
+    box-shadow: inset 0 0 0 1px rgba(241, 217, 168, 0.14), 0 10px 26px rgba(40, 25, 15, 0.28); }
+  .view-card:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
+  .vc-icon { flex: none; display: grid; place-items: center; width: 3.2rem; height: 3.2rem; border-radius: 50%;
+    background: rgba(241, 217, 168, 0.1); color: #F1D9A8; }
+  .vc-text { display: grid; gap: 0.15rem; text-align: left; }
+  .vc-text strong { font: 600 1.2rem var(--serif); color: #FFF8F0; }
+  .vc-text span { font-size: 0.9rem; color: #DCCBB2; line-height: 1.4; }
+  .vc-arrow { flex: none; margin-left: auto; display: grid; place-items: center; width: 2.6rem; height: 2.6rem; border-radius: 50%;
+    background: #D9A85A; color: #2E2018; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25); transition: transform 0.18s ease, background 0.18s ease; }
+  .view-card:hover .vc-arrow, .view-card:focus-visible .vc-arrow { transform: translateX(4px); background: #F1D9A8; }
+  @media (prefers-reduced-motion: reduce) { .view-card, .vc-arrow { transition: none; } .view-card:hover, .view-card:hover .vc-arrow { transform: none; } }
+  @media print { .view-cards { display: none; } }
+</style>

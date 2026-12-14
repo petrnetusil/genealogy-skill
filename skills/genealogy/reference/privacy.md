@@ -63,6 +63,13 @@ They are free and public, but servers have limited capacity: download only image
 at once, at most a few parallel requests (the brake `tools/polite.py` takes care of scripts). Always cite to the level
 of the image (so it can be checked).
 
-## Data in git and sharing
-The project contains the family's personal data. If the user wants it on GitHub, then **only as a private
-repository**.
+## Data in git, GEDCOM export, and sharing
+- **Git repositories:** the project contains the family's personal data. If the user wants it on GitHub, then **only
+  as a private repository**.
+- **GEDCOM exports (`tools/ged_export.py`):** by default, living people are exported as `"Living person"` and people
+  deceased within 30 years as `"Protected person"` (with `1 RESN privacy` and no personal dates, places, or notes).
+  Before passing `--living`, **always ask the user explicitly** and warn them that:
+  1. importing a GEDCOM with living relatives into cloud genealogy services (MyHeritage, Ancestry, FamilySearch, Geni)
+     or desktop software with cloud sync (Family Tree Builder) can upload and share personal details of living people
+     without their consent;
+  2. a `--living` export must never be uploaded to a public site, shared folder, or public repository.

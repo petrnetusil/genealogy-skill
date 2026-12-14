@@ -1,0 +1,1007 @@
+---
+// Timeline as "family metro tracks" (inspired by sarsonj/rodokmen-skill PR #269 by PaznerA, MIT):
+// each family line (in lineGen: 8–15 for 8-line trees, 16–31 for 16-line trees) is a coloured track
+// matching the map and fan chart. Stops mark births, marriages, deaths, milestones, and verified local
+// village chronicle events; historical bands and points sit along the top from lib/events.js (or optional data/history.json).
+import site from '../data/site.json';
+import { people, href, lineByK, lineGen, lineSide, villages, life as parseLife, parseDate, MONTHS, APPROX_RE } from '../lib/data.js';
+import { isLiving, NOW } from '../lib/lifespans.js';
+import { EVENTS, regionOf } from '../lib/events.js';
+import { formatMilestoneText } from '../lib/milestones.js';
+
+const histFiles = import.meta.glob('../../../data/history.json', { eager: true, import: 'default' });
+const histFile = Object.values(histFiles)[0] ?? {};
+const hist = { bands: histFile.bands ?? [], events: histFile.events ?? [] };
+
+const plain = (t) => String(t ?? '').replace(/\s*\[\[\d+\]\]/g, '');
+function toYear(s) {
+  const str = String(s ?? '').trim();
+  const iso = str.match(/^(\d{4})(?:-(\d{1,2}))?(?:-(\d{1,2}))?$/);
+  if (iso) return +iso[1] + ((+iso[2] || 1) - 1) / 12 + ((+iso[3] || 1) - 1) / 365;
+  const p = parseDate(str);
+  if (p) return p.y + (p.m ? (p.m - 1) / 12 + (p.d ? (p.d - 1) / 365 : 0) : 0.5);
+  return null;
+}
+function fmtIso(s) {
+  const m = String(s ?? '').match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (m) return `${+m[3]} ${MONTHS[+m[2] - 1]} ${m[1]}`;
+  const n = String(s ?? '').match(/^(\d{4})-(\d{1,2})$/);
+  return n ? `${MONTHS[+n[2] - 1]} ${n[1]}` : String(s ?? '');
+}
+
+const K = new Map(Object.values(people).filter((p) => p.k).map((p) => [Number(p.k), p]));
+const nearestChild = (k) => {
+  let c = Math.floor(k / 2);
+  while (c >= 1 && !K.has(c)) c = Math.floor(c / 2);
+  return c >= 1 ? c : null;
+};
+
+const normFact = (f) => {
+  const s = String(f).trim().replace(/^\d+\.\s*(?=[×⚭])/, '').replace(/^⚭/, '×');
+  const m = s.match(/^([*×†])\s*(?:\((?:baptism|burial|baptised|baptized)\)\s*)?(?:\(\d+\.\)\s*)?([\s\S]*)$/i);
+  return m ? `${m[1]} ${m[2]}` : s;
+};
+const notExact = (rest) => /\bbefore\b/i.test(rest) || /^\s*after\b/i.test(rest);
+function factYear(p, sym) {
+  const f = (p.facts ?? []).map(normFact).find((x) => x.startsWith(sym));
+  if (!f) return null;
+  const rest = f.slice(1);
+  const y = toYear(rest);
+  if (y == null) return null;
+  const head = rest.split(',')[0];
+  return { y, before: notExact(rest), approx: APPROX_RE.test(head) || /\?/.test(head) };
+}
+function yFromYears(p) {
+  const s = p.y || p.years || '';
+  const b = s.match(/^\*?\s*(?:(?:c\.|ca\.|abt\.?|about|~|≈)\s*)?(\d{4})/i) || s.match(/^(\d{4})–/);
+  const d = s.match(/(?:†\s*(?:before\s*)?|–\s*)(\d{4})/i);
+  return {
+    b: b ? +b[1] + 0.5 : null,
+    bApprox: APPROX_RE.test(s) || /\?/.test(s),
+    d: d ? +d[1] + 0.5 : null,
+    dBefore: /\bbefore\b/i.test(s),
+  };
+}
+
+const lifeMap = new Map();
+for (const k of [...K.keys()].sort((a, b) => a - b)) {
+  const p = K.get(k);
+  const fy = yFromYears(p);
+  const fb = factYear(p, '*');
+  const fd = factYear(p, '†');
+  let b = fb?.y ?? fy.b;
+  let bUnc = fb ? fb.approx : fy.bApprox;
+  let est = false;
+  const c = nearestChild(k);
+  const cb = c ? lifeMap.get(c)?.b : null;
+  if (b == null && cb != null) {
+    let g = 0;
+    for (let x = k; x > c; x = Math.floor(x / 2)) g++;
+    b = cb - 28 * g;
+    bUnc = true;
+    est = true;
+  }
+  if (b == null) continue;
+  const living = isLiving(p);
+  let d = null;
+  let dUnc = false;
+  if (living) {
+    d = NOW + 0.5;
+  } else if (fd && !fd.before) {
+    d = fd.y;
+    dUnc = fd.approx;
+  } else {
+    const cap = fd?.before ? fd.y : fy.dBefore ? fy.d : null;
+    d = Math.min(cap ?? Infinity, b + 65, NOW);
+    dUnc = true;
+  }
+  if (!living && fy.d && !fy.dBefore && !fd) {
+    d = fy.d;
+    dUnc = false;
+  }
+  if (cb != null && d < cb) d = cb + 0.3;
+  lifeMap.set(k, { b, d, bUnc, dUnc, est, living });
+}
+
+// ---------- Family lines & generations (works dynamically for 8 or 16 lines and partial branches) ----------
+const ROOT_COLOR = '#8A6D52';
+const HIST_COLOR = '#8D8174';
+const genOf = (k) => Math.floor(Math.log2(k));
+const LINE_ROOT_MIN = 2 ** lineGen;
+const RODS = Object.values(lineByK).sort((a, b) => a.k - b.k);
+const rodKs = new Set(RODS.map((l) => l.k));
+const rodOf = (k) => (genOf(k) >= lineGen ? Math.floor(k / 2 ** (genOf(k) - lineGen)) : null);
+const leaves = (n) => (n >= LINE_ROOT_MIN ? (rodKs.has(n) ? [n] : []) : [...leaves(2 * n), ...leaves(2 * n + 1)]);
+const ownerOf = (k) => leaves(genOf(k) >= lineGen ? rodOf(k) : k);
+const sideOfOwner = (o) => {
+  if (o === 'h') return 'all';
+  const has0 = o.some((r) => lineSide(r) === 0);
+  const has1 = o.some((r) => lineSide(r) === 1);
+  return has0 && !has1 ? 'f' : has1 && !has0 ? 'm' : 'all';
+};
+const colorOfOwner = (o) => (o === 'h' ? HIST_COLOR : o.length === 1 && lineByK[o[0]] ? lineByK[o[0]].color : ROOT_COLOR);
+const hasFatherSide = RODS.some((l) => lineSide(l.k) === 0);
+const hasMotherSide = RODS.some((l) => lineSide(l.k) === 1);
+const hasBothSides = hasFatherSide && hasMotherSide;
+
+// ---------- Span ----------
+const nonLivingLives = [...lifeMap.entries()].filter(([k]) => !isLiving(K.get(k))).map(([, l]) => l);
+const firstYear = nonLivingLives.length ? Math.min(...nonLivingLives.map((l) => l.b)) : NOW - 100;
+const START = Math.floor((firstYear - 20) / 50) * 50;
+const END = NOW + 4;
+const SPAN = END - START;
+const pct = (y) => (((Math.max(START, Math.min(END, y)) - START) / SPAN) * 100).toFixed(3);
+
+// ---------- Track merges into bundles ----------
+const marriageYearOfK = (k) => {
+  const f = K.has(k) && factYear(K.get(k), '×');
+  return f && !f.before ? f.y : null;
+};
+const merge = {};
+for (let n = 1; n < LINE_ROOT_MIN; n++) {
+  let m = marriageYearOfK(2 * n) ?? marriageYearOfK(2 * n + 1) ?? (lifeMap.has(n) ? lifeMap.get(n).b - 1 : null);
+  if (m == null) m = n === 1 ? NOW - 30 : merge[Math.floor(n / 2)] - 28;
+  if (n > 1) m = Math.min(m, merge[Math.floor(n / 2)] - 2);
+  merge[n] = +m.toFixed(2);
+}
+
+// ---------- Places & villages -> track owner ----------
+const normName = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const coreName = (s) => normName(s).replace(/^(lower|upper|great|little|new|old|dolni|horni|velke|velka|male|mala|nove|nova|stare|stara)\s+/, '').split(' ')[0];
+const placeIx = (site.places ?? []).filter((p) => !p.hypothesis).map((p) => ({ ...p, n: normName(p.name), c: coreName(p.name) }));
+const findPlace = (name) => placeIx.find((p) => p.n === normName(name)) ?? placeIx.find((p) => p.c === coreName(name));
+const distLife = (k, t) => {
+  const L = lifeMap.get(k);
+  if (!L) return 9999;
+  return t < L.b ? L.b - t : t > L.d ? t - L.d : 0;
+};
+const recPeople = {};
+for (const p of K.values()) {
+  if (isLiving(p)) continue;
+  for (const r of p.records ?? []) (recPeople[r] ??= []).push(Number(p.k));
+}
+function placeOwner(placeName, t, recKey) {
+  const pl = placeName && findPlace(placeName);
+  if (pl) {
+    const best = [...pl.lines].sort((a, b) => b.people.length - a.people.length)[0];
+    if (best && best.k >= LINE_ROOT_MIN && rodKs.has(best.k)) return leaves(best.k);
+    const ks = (best?.people ?? []).map((s) => people[s]?.k).filter((k) => k && lifeMap.has(Number(k)) && !isLiving(K.get(Number(k))))
+      .map(Number).sort((a, b) => distLife(a, t) - distLife(b, t));
+    return ks.length ? ownerOf(ks[0]) : leaves(1);
+  }
+  const ks = (recPeople[recKey] ?? []).filter((k) => K.has(k)).sort((a, b) => a - b);
+  return ks.length ? ownerOf(ks[0]) : null;
+}
+
+// ---------- Stops (people, milestones, village chronicle events, history) ----------
+const ST = [];
+const ALL = [];
+const add = (s) => {
+  if (s.t == null) return;
+  const ok = s.t >= START && s.t <= END && s.o && (s.o === 'h' || s.o.length > 0);
+  const it = { ...s, side: ok ? sideOfOwner(s.o) : 'all', color: ok ? colorOfOwner(s.o) : '', ix: ok && s.o !== 'h' && s.o.length > 1 };
+  ALL.push(it);
+  if (ok) ST.push(it);
+};
+const SYMNAME = { '*': 'Birth', '×': 'Marriage', '†': 'Death' };
+const ZOF = { '*': 'b', '×': 'm', '†': 'd' };
+const recMap = Object.fromEntries((site.records ?? []).map((r) => [r.key, r]));
+const yrOf = (t) => Number((String(t ?? '').match(/\b(1[0-9]{3}|20[0-9]{2})\b/) || [])[1]) || null;
+
+// Optional family events from data/history.json (when present)
+const attached = new Map();
+const freeFamily = [];
+for (const e of hist.events.filter((x) => x.kind === 'family')) {
+  const y = toYear(e.date);
+  const ks = (recPeople[e.record] ?? []).filter((k) => lifeMap.has(k));
+  const sym = /^(Birth|Born|Baptism)/i.test(e.title) ? '*' : /^(Wedding|Marriage|Married)/i.test(e.title) ? '×' : /^(Death|Burial|Died)/i.test(e.title) ? '†' : null;
+  const withFact = ks.filter((k) => { const f = factYear(K.get(k), sym ?? '*'); return sym && f && !f.before && Math.abs(f.y - y) < 1; });
+  const k = (sym === '×' ? withFact.filter((x) => x % 2 === 0)[0] : null) ?? withFact.sort((a, b) => a - b)[0] ?? ks.sort((a, b) => a - b)[0];
+  const src = e.record && recMap[e.record] ? href.record(e.record) : e.source || '';
+  const ev = { y, sym, title: e.title, text: e.text || '', dateText: fmtIso(e.date), src, srcText: e.record ? 'Register record' : 'Source', hyp: !!e.hypothesis, place: e.place ?? '' };
+  if (k) (attached.get(k) ?? attached.set(k, []).get(k)).push(ev);
+  else freeFamily.push({ ...e, ...ev, kind: 'family' });
+}
+
+const fmtDatePart = (rest) => {
+  const p = parseDate(rest);
+  if (!p) return '';
+  if (p.d && p.m) return `${p.d} ${MONTHS[p.m - 1]} ${p.y}`;
+  if (p.m) return `${MONTHS[p.m - 1]} ${p.y}`;
+  return String(p.y);
+};
+
+for (const [k, p] of K) {
+  if (isLiving(p)) {
+    // Protect living people: show only an anonymous birth year for root / parents at the end of the bundle.
+    const b = k <= 3 && (factYear(p, '*') ?? (yFromYears(p).b ? { y: yFromYears(p).b } : null));
+    if (b) {
+      const who = k === 1 ? 'root person' : k === 2 ? 'father' : 'mother';
+      const yr = Math.floor(b.y);
+      add({
+        t: yr + 0.5, o: ownerOf(k), z: 'b', label: `* ${who}`, title: `Birth – ${who}`, date: String(yr),
+        desc: 'Living person – only the year of birth is shown.', src: '', srcText: '', hyp: false, place: '', lane: who, top: true, skipList: true,
+      });
+    }
+    continue;
+  }
+  const evs = [...(attached.get(k) ?? [])];
+  for (const f of p.facts ?? []) {
+    const m = normFact(f).match(/^([*×†])\s*(.+)$/);
+    if (!m || notExact(m[2])) continue;
+    const y = toYear(m[2]);
+    if (y == null) continue;
+    const i = evs.findIndex((e) => e.sym === m[1] && Math.abs(e.y - y) < 1);
+    const ev = i >= 0 ? evs.splice(i, 1)[0] : null;
+    let o = ownerOf(k);
+    let label = `${m[1]} ${p.name}`;
+    const sp = K.get(k ^ 1);
+    const spLiving = !sp || isLiving(sp);
+    if (m[1] === '×') {
+      const hus = k % 2 ? marriageYearOfK(k - 1) : null;
+      if (hus != null && Math.abs(hus - y) < 1) continue; // show marriage once – on the husband's side
+      if (k > 1) o = ownerOf(Math.floor(k / 2));
+      label = sp && !spLiving ? `× ${p.name} & ${sp.name}` : label;
+    }
+    const pRecs = (p.records ?? []).map((id) => recMap[id]).filter(Boolean);
+    const recKind = m[1] === '*' ? 'B' : m[1] === '×' ? 'M' : 'D';
+    const matchRec = pRecs.find((r) => r.kind === recKind && yrOf(r.date) === Math.floor(y));
+    add({
+      k: m[1] === '×' && sp && !spLiving ? [k, k ^ 1] : [k],
+      t: y, o, z: ZOF[m[1]], label: ev ? ev.title : label, title: ev ? ev.title : `${SYMNAME[m[1]]}: ${p.name}`,
+      date: ev ? ev.dateText : fmtDatePart(m[2]),
+      desc: ev ? ev.text : f, src: ev ? ev.src : (matchRec ? href.record(matchRec.key) : href.person(p.slug)),
+      srcText: ev ? ev.srcText : (matchRec ? 'Register record' : 'Person page'),
+      hyp: ev ? ev.hyp : false, place: ev?.place ?? '', lane: p.name,
+    });
+  }
+  for (const e of evs) {
+    add({ k: [k], t: e.y, o: ownerOf(k), z: 'e', label: e.title, title: e.title, date: e.dateText, desc: e.text, src: e.src, srcText: e.srcText, hyp: e.hyp, place: e.place, lane: p.name });
+  }
+  // Dated life milestones (outside *, †, ×)
+  const pl = parseLife(p);
+  for (const ms of pl.milestones ?? []) {
+    const txt = formatMilestoneText(ms.text);
+    add({
+      k: [k], t: ms.year + 0.5, o: ownerOf(k), z: 'e', label: txt.length > 36 ? `${txt.slice(0, 35)}…` : txt,
+      title: `${p.name} – ${txt}`, date: String(ms.year), desc: ms.text,
+      src: href.person(p.slug), srcText: 'Person page', hyp: false, place: '', lane: p.name,
+    });
+  }
+}
+
+// Historical events from lib/events.js (matching regions present in the tree) + optional data/history.json
+const activeRegions = new Set([...K.values()].filter((p) => !isLiving(p)).map((p) => regionOf(p)).filter(Boolean));
+const regionMatches = (where) => where.includes('*') || where.some((r) => activeRegions.has(r));
+const ourBands = EVENTS.filter((u) => u.from < u.to && regionMatches(u.where))
+  .map((u) => ({ from: String(u.from), to: String(u.to), title: u.title, text: u.text, kind: 'general', source: '' }));
+const ourPoints = EVENTS.filter((u) => u.from === u.to && regionMatches(u.where))
+  .map((u) => ({ date: String(u.from), title: u.title, text: u.text, kind: 'general', source: '' }));
+
+const lineName = (o, placeName) => (!o ? placeName || 'Family' : o === 'h' ? 'History' : o.length === 1 && lineByK[o[0]] ? lineByK[o[0]].name : 'Parents & grandparents');
+for (const e of [...ourPoints, ...hist.events.filter((x) => x.kind !== 'family'), ...freeFamily]) {
+  const t = toYear(e.date);
+  const o = e.kind === 'general' ? 'h' : placeOwner(e.place, t, e.record);
+  const src = e.record && recMap[e.record] ? href.record(e.record) : e.source || '';
+  add({
+    t, o, z: e.kind === 'general' ? 'gen' : e.kind === 'family' ? 'e' : 'loc',
+    label: e.title, title: e.title, date: fmtIso(e.date), desc: e.text || '',
+    src, srcText: e.record ? 'Register record' : src ? 'Source' : '', hyp: !!e.hypothesis, place: e.place ?? '', lane: lineName(o, e.place),
+  });
+}
+
+// Local events from village chronicles (site.villages – verified only)
+const villageSleeves = [];
+for (const [vslug, vb] of Object.entries(villages ?? {})) {
+  const lineVotes = new Map();
+  for (const s of vb.people ?? []) {
+    const p = people[s];
+    if (!p || isLiving(p)) continue;
+    for (const r of ownerOf(Number(p.k))) lineVotes.set(r, (lineVotes.get(r) ?? 0) + 1);
+  }
+  if (!lineVotes.size) continue;
+  const maxV = Math.max(...lineVotes.values());
+  const topLines = [...lineVotes.entries()].filter(([, v]) => v === maxV).map(([r]) => r);
+  const o = topLines.slice(0, 2);
+  for (const ev of vb.events ?? []) {
+    const toY = ev.to ?? ev.from;
+    if (ev.from < toY) {
+      villageSleeves.push({
+        from: String(ev.from), to: String(toY), y0: toYear(String(ev.from)), y1: toYear(String(toY)) + 0.9,
+        title: `${ev.title} (${vb.name})`, text: ev.text || '', dateText: `${ev.from}–${toY}`,
+        src: href.village(vslug), srcText: `Village chronicle: ${vb.name}`, place: vb.name, o,
+      });
+    } else {
+      add({
+        t: toYear(String(ev.from)), o, z: 'loc', label: `${ev.title} (${vb.name})`,
+        title: `${ev.title} – ${vb.name}`, date: String(ev.from), desc: ev.text || '',
+        src: href.village(vslug), srcText: `Village chronicle: ${vb.name}`, hyp: false, place: vb.name, lane: lineName(o, vb.name),
+      });
+    }
+  }
+}
+ST.sort((a, b) => a.t - b.t);
+
+// ---------- Historical period bands (columns) and local sleeves ----------
+const bandsSource = hist.bands.length ? hist.bands : ourBands;
+const bandsAll = bandsSource.map((b) => ({
+  ...b, y0: toYear(b.from), y1: toYear(b.to) + (String(b.to).length === 4 ? 0.9 : 0),
+  dateText: `${fmtIso(b.from)} – ${fmtIso(b.to)}`, src: b.source || '', srcText: b.source ? 'Source' : '',
+}));
+const bands = bandsAll.filter((b) => b.y1 > START);
+const blocks = [];
+for (const b of bands.filter((x) => x.kind === 'general').sort((a, c) => a.y0 - c.y0 || c.y1 - c.y0 - (a.y1 - a.y0))) {
+  let row = blocks.filter((p) => p.y0 <= b.y0 && p.y1 >= b.y1).reduce((m, p) => Math.max(m, p.row + 1), 0);
+  while (blocks.some((p) => p.row === row && p.y0 < b.y1 && b.y0 < p.y1)) row++;
+  blocks.push({ ...b, row });
+}
+const sleeves = [
+  ...bands.filter((x) => x.kind !== 'general').map((b) => ({ ...b, o: placeOwner(b.place, (b.y0 + b.y1) / 2, '') })).filter((b) => b.o?.length),
+  ...villageSleeves.filter((b) => b.y1 > START),
+];
+
+const cfg = {
+  start: START,
+  end: END,
+  now: NOW,
+  merge,
+  hist: HIST_COLOR,
+  root: ROOT_COLOR,
+  lineGen,
+  lineRootMin: LINE_ROOT_MIN,
+  persons: Object.fromEntries(
+    [...lifeMap]
+      .filter(([k]) => !isLiving(K.get(k)))
+      .map(([k, L]) => [k, [+L.b.toFixed(2), +L.d.toFixed(2), L.bUnc || L.dUnc || L.est ? 1 : 0, K.get(k).slug, K.get(k).name, K.get(k).years || K.get(k).y || '', K.get(k).rel || '']]),
+  ),
+  rods: RODS.map((l) => ({
+    k: l.k,
+    color: l.color,
+    name: l.name,
+    slug: l.slug,
+    side: lineSide(l.k) === 0 ? 'f' : 'm',
+    desc: plain(l.desc),
+    w: 1.5 + Math.sqrt(ST.filter((s) => s.o !== 'h' && s.o.length === 1 && s.o[0] === l.k && s.t < merge[Math.floor(l.k / 2)]).length),
+  })),
+};
+
+const pick = [...lifeMap.keys()]
+  .filter((k) => !isLiving(K.get(k)))
+  .map((k) => ({ k, v: `${K.get(k).name}${K.get(k).years ? ` (${K.get(k).years})` : ''}` }))
+  .sort((a, b) => a.v.localeCompare(b.v, 'en'));
+const decades = [];
+for (let y = Math.floor(START / 10) * 10 + 10; y <= END; y += 10) decades.push(y);
+
+const listAll = [
+  ...bandsAll.map((b) => ({ ...b, y: b.y0, lane: b.kind === 'general' ? 'History' : b.place, side: 'all', o: b.kind === 'general' ? 'h' : placeOwner(b.place, (b.y0 + b.y1) / 2, '') })),
+  ...ALL.filter((s) => !s.skipList).map((s) => ({ ...s, y: s.t, title: s.title, dateText: s.date, text: s.desc })),
+].sort((a, b) => a.y - b.y);
+---
+<div id="tlw" class="metro-wrap" data-f="a">
+  <p class="small muted metro-intro">
+    Each <strong>family line is a coloured track</strong> (the same colours as on the map and fan chart); stops mark births, marriages, deaths,
+    life milestones, and events from village chronicles. Moving towards the present, marriages merge the tracks into one; grey columns in the background show historical periods.
+  </p>
+
+  <div class="tl-tools">
+    {hasBothSides && (
+      <div role="group" aria-label="Side of the family" class="m-seg">
+        <button type="button" data-f="a" aria-pressed="true">All</button>
+        <button type="button" data-f="f" aria-pressed="false">Father's side</button>
+        <button type="button" data-f="m" aria-pressed="false">Mother's side</button>
+      </div>
+    )}
+    <label class="find"><span class="sr">Find an ancestor</span>
+      <input type="search" id="metro-find" list="metro-find-list" placeholder="Find an ancestor…" autocomplete="off" />
+    </label>
+    <datalist id="metro-find-list">{pick.map((o) => <option value={o.v} data-k={o.k} />)}</datalist>
+    <div role="group" aria-label="Zoom" class="m-seg">
+      <button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+      <button type="button" data-zoom="fit">Fit</button>
+      <button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+    </div>
+    <span class="m-legend">
+      <span class="lg lg-b"></span>birth
+      <span class="lg lg-m"></span>marriage
+      <span class="lg lg-d"></span>death
+      <span class="lg lg-loc"></span>village event
+      <span class="lg lg-gen"></span>history
+    </span>
+  </div>
+
+  <div class="tl-scroll" id="tl-scroll" data-pagefind-ignore>
+    <div class="tl" id="tl" style={`--years:${SPAN}; --ppy:4px`}>
+      <div class="tl-axis">
+        <span class="axis-label">year</span>
+        {decades.map((d) => <span class:list={['tick', { major: d % 50 === 0 }]} style={`left:${pct(d)}%`}>{d}</span>)}
+      </div>
+      <div class="stage-wrap">
+        <div class="gutter" aria-hidden="true">
+          <span class="gl gl-h" style={`--c:${HIST_COLOR}`}>History</span>
+          {RODS.map((l) => (
+            <button type="button" class="gl" data-line={l.k} data-s={lineSide(l.k) === 0 ? 'f' : 'm'} style={`--c:${l.color}`} title={`Highlight ${l.name} line`}>
+              {l.name}
+            </button>
+          ))}
+        </div>
+        <div class="stage" id="stage" data-cfg={JSON.stringify(cfg)}>
+          <svg id="net" aria-hidden="true"></svg>
+          {RODS.map((l) => <span class="rl" data-line={l.k} data-s={lineSide(l.k) === 0 ? 'f' : 'm'} style={`--c:${l.color}`}>{l.name}</span>)}
+          <div class="cur" id="cur" hidden><span id="cur-y"></span></div>
+          <span class="plab" id="plab" hidden></span>
+          {blocks.map((b) => (
+            <button type="button" class="blk" data-t0={b.y0} data-t1={b.y1} data-row={b.row}
+              title={`${b.title} (${b.dateText})`} data-title={b.title} data-date={b.dateText} data-desc={plain(b.text)} data-src={b.src} data-srctext={b.srcText} data-lane="History">
+              {b.title}
+            </button>
+          ))}
+          {sleeves.map((b) => (
+            <button type="button" class="slv" data-t0={b.y0} data-t1={b.y1} data-o={b.o.join(',')} data-s={sideOfOwner(b.o)} style={`--c:${colorOfOwner(b.o)}`}
+              title={`${b.title} (${b.dateText})`} data-title={b.title} data-date={b.dateText} data-desc={plain(b.text)} data-src={b.src} data-srctext={b.srcText} data-lane={b.place} data-place={b.place ?? ''}>
+              {b.title}
+            </button>
+          ))}
+          {ST.map((s) => (
+            <button type="button" class:list={['mst', `mst-${s.z}`, { ix: s.ix, hyp: s.hyp }]} data-t={s.t.toFixed(3)} data-o={s.o === 'h' ? 'h' : s.o.join(',')} data-k={s.k?.join(',')} data-top={s.top ? '1' : undefined} data-z={s.z} data-n={s.label.length}
+              data-s={s.side} style={`--c:${s.color}`} title={`${s.title} (${s.date})`} data-title={s.title} data-date={s.date} data-desc={plain(s.desc)}
+              data-src={s.src} data-srctext={s.srcText} data-lane={s.lane} data-hyp={s.hyp ? '1' : ''} data-place={s.place ?? ''}>
+              <span>{s.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <aside class="tl-detail" id="tl-detail" aria-live="polite" hidden>
+    <p class="d-meta"><span id="d-lane"></span><span id="d-date"></span><span id="d-place"></span> <span class="d-hyp" id="d-hyp" hidden>hypothesis – link to the family not yet proven</span></p>
+    <h2 id="d-title"></h2>
+    <p id="d-desc"></p>
+    <p class="d-links"><a id="d-src" href="#"></a><a id="d-src2" href="#" hidden></a></p>
+  </aside>
+  <p class="hint">Drag to pan, hold Ctrl + scroll (or pinch) to zoom, click any stop, track, or historical period for details.</p>
+
+  <h2 class="list-h" id="list-h" data-pagefind-ignore>All events</h2>
+  <ol class="tl-list" data-pagefind-ignore>
+    {listAll.map((e) => (
+      <li class:list={{ hyp: e.hyp || e.hypothesis }} data-s={e.side} data-o={e.o === 'h' ? 'h' : e.o?.join(',') ?? ''} data-k={e.k?.join(',') ?? ''}>
+        <span class="li-date">{e.dateText}</span>
+        <span class="li-body">
+          <strong>{e.title}</strong>{(e.hyp || e.hypothesis) && <em class="li-hyp"> (hypothesis)</em>}
+          {e.text && <> – {plain(e.text)}</>}
+          {e.src && <> <a href={e.src}>{(e.srcText || 'source').toLowerCase()}</a></>}
+        </span>
+        <span class="li-lane" style={e.color ? `color:${e.color === HIST_COLOR ? 'var(--muted)' : 'var(--ink)'}` : ''}>{e.lane}</span>
+      </li>
+    ))}
+  </ol>
+</div>
+
+<style>
+  .metro-intro { text-align: center; max-width: 56rem; margin: 0.4rem auto 0.8rem; }
+  .hint { margin: 0.45rem 0 0; color: var(--muted); font-size: 0.85rem; }
+  .tl-tools { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; margin: 0.5rem 0 0.7rem; font-size: 0.9rem; }
+  .m-seg { display: inline-flex; }
+  .m-seg button { font: inherit; padding: 0.28rem 0.72rem; border: 1px solid var(--line); background: var(--paper); color: var(--ink); cursor: pointer; margin-left: -1px; }
+  .m-seg button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+  .m-seg button:last-child { border-radius: 0 6px 6px 0; }
+  .m-seg button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); position: relative; z-index: 1; font-weight: 600; }
+  .find input { font: inherit; width: 13rem; max-width: 60vw; padding: 0.28rem 0.65rem; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); color: var(--ink); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .m-legend { display: inline-flex; flex-wrap: wrap; gap: 0.3rem 0.65rem; align-items: center; color: var(--muted); font-size: 0.85rem; }
+  .lg { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 0.2rem; vertical-align: -1px; border: 1.6px solid #3b2e22; background: #fff; box-sizing: border-box; }
+  .lg-m { width: 11px; height: 11px; background: #c9a36a; box-shadow: inset 0 0 0 1.5px #fff; }
+  .lg-d { width: 7px; height: 7px; background: #3b2e22; border: 1px solid #fff; box-shadow: 0 0 0 1px #3b2e22; }
+  .lg-loc { width: 12px; height: 12px; background: #c9a36a; }
+  .lg-gen { width: 13px; height: 13px; background: #8d8174; border: 2px solid #fff; box-shadow: 0 0 0 1px #6f645a; }
+
+  .tl-scroll { overflow-x: auto; overflow-y: hidden; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); cursor: grab; overscroll-behavior-x: contain; max-width: 100%; }
+  .tl-scroll.dragging { cursor: grabbing; user-select: none; }
+  .tl { --lw: 128px; position: relative; width: calc(var(--years) * var(--ppy) + var(--lw)); padding-left: var(--lw); box-sizing: border-box; }
+  .tl-axis { position: relative; height: 24px; border-bottom: 1px solid var(--line); background: var(--paper); }
+  .axis-label { position: sticky; left: 0; display: inline-block; width: var(--lw); margin-left: calc(-1 * var(--lw)); padding: 4px 8px; font-size: 0.75rem; color: var(--muted); background: var(--paper); box-sizing: border-box; z-index: 6; }
+  .tick { position: absolute; top: 4px; transform: translateX(-50%); font-size: 0.75rem; color: var(--muted); }
+  .tick.major { font-weight: 700; color: var(--ink); }
+  .tl.small .tick:not(.major) { display: none; }
+
+  .stage-wrap { display: flex; margin-left: calc(-1 * var(--lw)); height: clamp(320px, calc(72svh - 8.5rem), 760px); }
+  .gutter { position: sticky; left: 0; flex: none; width: var(--lw); height: 100%; z-index: 6; background: var(--bg); border-right: 1px solid var(--line); }
+  .gl { position: absolute; left: 6px; right: 4px; top: -99px; transform: translateY(-50%); display: flex; align-items: center; gap: 0.3rem; font: 600 0.74rem/1.2 var(--sans); color: var(--ink); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .gl::before { content: ''; flex: none; width: 0.7rem; height: 0.7rem; border-radius: 50%; background: var(--c); border: 1px solid #3b2e22; }
+  .gl-h { color: var(--muted); }
+  .gl[hidden] { display: none; }
+  button.gl { border: 0; padding: 0; background: none; text-align: left; cursor: pointer; }
+  button.gl:hover, button.gl.inr { text-decoration: underline; }
+  .rl { position: absolute; left: -999px; transform: translate(calc(-100% - 8px), -50%); padding: 0 6px; border-radius: 9px; background: var(--c); color: #2b2620; font: 700 0.68rem/16px var(--sans); white-space: nowrap; box-shadow: 0 0 0 1px #3b2e22; pointer-events: none; z-index: 2; }
+  .rl.in { transform: translate(4px, calc(-100% - 6px)); }
+  .cur { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px solid color-mix(in srgb, var(--ink) 35%, transparent); pointer-events: none; z-index: 5; }
+  .cur.flip span { left: auto; right: 4px; }
+  .cur span { position: absolute; bottom: 4px; left: 4px; white-space: nowrap; padding: 0 5px; border-radius: 3px; background: var(--ink); color: var(--paper); font: 600 0.7rem/16px var(--sans); }
+  .mst:hover { box-shadow: 0 0 0 2px var(--ink); z-index: 7; }
+  .mst[data-top] { z-index: 8; }
+  #tlw.hr .mst:not(.inr):not(.mst-gen), #tlw.hr .slv:not(.inr), #tlw.hr .rl:not(.inr), #tlw.hr .gl[data-line]:not(.inr) { opacity: 0.15; }
+  :global(#tlw.hr #net [data-r]:not(.inr)) { opacity: 0.12; }
+  :global(#net .tr) { pointer-events: stroke; cursor: pointer; }
+  .mst.pk { box-shadow: 0 0 0 2px var(--ink); z-index: 7; }
+  .mst.pk span { font-weight: 600; background: var(--paper); }
+  #tlw.pkon .mst:not(.pk):not(.mst-gen) { opacity: 0.35; }
+  .plab { position: absolute; transform: translate(-4px, calc(-100% - 10px)); padding: 1px 7px; border-radius: 4px; background: var(--ink); color: var(--paper); font: 600 0.74rem/16px var(--sans); white-space: nowrap; pointer-events: none; z-index: 7; }
+  .stage { position: relative; flex: none; width: calc(var(--years) * var(--ppy)); height: 100%; overflow: hidden; }
+  #net { position: absolute; left: 0; top: 0; overflow: visible; }
+
+  .blk { position: absolute; height: 17px; padding: 0 5px; border: 0; border-radius: 3px; background: color-mix(in srgb, #8d8174 80%, transparent); color: #fff; font: 600 0.74rem/17px var(--sans); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; z-index: 1; box-sizing: border-box; }
+  .blk.nolab { color: transparent; }
+  .slv { position: absolute; padding: 0 4px; border: 0; border-radius: 3px; background: color-mix(in srgb, var(--c) 35%, var(--paper)); color: var(--ink); font: 600 0.68rem/13px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; z-index: 1; transform: translateY(-50%); box-sizing: border-box; }
+  .mst { --r: 4px; position: absolute; left: -99px; width: calc(var(--r) * 2); height: calc(var(--r) * 2); margin: calc(var(--r) * -1) 0 0 calc(var(--r) * -1); padding: 0; border: 1.6px solid #3b2e22; border-radius: 50%; background: #fff; cursor: pointer; z-index: 5; box-sizing: border-box; }
+  .mst::before { content: ''; position: absolute; inset: -3px; border-radius: 50%; }
+  .mst span { display: none; position: absolute; left: calc(100% + 3px); top: 50%; transform: translateY(-50%); padding: 0 3px; border-radius: 3px; background: color-mix(in srgb, var(--paper) 82%, transparent); font: 0.7rem/14px var(--sans); color: var(--ink); white-space: nowrap; pointer-events: none; }
+  .mst.lab span { display: block; }
+  .mst-gen { --r: 6.5px; background: #8d8174; border: 2px solid #fff; box-shadow: 0 0 0 1px #6f645a; z-index: 3; }
+  .mst-gen span { font-weight: 600; }
+  .mst-loc { --r: 6px; background: var(--c); border-width: 1.6px; z-index: 3; }
+  .mst-m { --r: 5px; background: var(--c); border: 1.6px solid #3b2e22; box-shadow: inset 0 0 0 1.5px #fff; z-index: 4; }
+  .mst-d { --r: 3.5px; background: #3b2e22; border: 1px solid #fff; box-shadow: 0 0 0 1px #3b2e22; z-index: 6; }
+  .mst-e { background: var(--c); }
+  .mst.hyp { background: var(--paper); border: 1.6px dashed var(--prob); box-shadow: none; }
+  .mst.hyp span { font-style: italic; color: var(--muted); }
+
+  :global(#tlw[data-f="f"] [data-s="m"]), :global(#tlw[data-f="m"] [data-s="f"]) { opacity: 0.12; }
+  #tlw[data-f="f"] .tl-list [data-s="m"], #tlw[data-f="m"] .tl-list [data-s="f"] { display: none; }
+
+  .blk:focus-visible, .slv:focus-visible, .mst:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .sel { outline: 2px solid var(--accent); outline-offset: 2px; z-index: 8; }
+  .tl-detail { margin: 0.7rem 0; padding: 0.85rem 1.15rem; background: var(--paper); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: var(--radius); max-width: 62rem; }
+  .tl-detail h2 { margin: 0.2rem 0 0.4rem; }
+  .d-meta { margin: 0; color: var(--muted); font-size: 0.9rem; }
+  .d-hyp { margin-left: 0.5rem; color: var(--prob); font-weight: 600; }
+  .d-links { display: flex; flex-wrap: wrap; gap: 0.3rem 1.2rem; }
+  .list-h { margin-top: 2rem; }
+  .tl-list { list-style: none; padding: 0; max-width: 62rem; }
+  .tl-list li { display: grid; grid-template-columns: 9.5rem 1fr auto; gap: 0.8rem; padding: 0.45rem 0; border-bottom: 1px solid var(--line); font-size: 0.95rem; }
+  .tl-list li[hidden] { display: none; }
+  .li-date { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .li-lane { font-size: 0.75rem; color: var(--muted); white-space: nowrap; }
+  .tl-list li.hyp { background: repeating-linear-gradient(45deg, transparent 0 8px, #fbf3e4 8px 16px); }
+  .li-hyp { color: var(--prob); font-style: normal; font-size: 0.85rem; }
+  @media (max-width: 640px) {
+    .tl-list li { grid-template-columns: 1fr; gap: 0.1rem; }
+    .tl { --lw: 84px; }
+    .gl { font-size: 0.68rem; }
+  }
+</style>
+
+<script>
+  type St = { el: HTMLElement; t: number; o: number[] | 'h'; z: string; n: number; x: number; y: number; r: number };
+  const $ = (id: string) => document.getElementById(id)!;
+  const wrap = $('tlw'), tl = $('tl'), scroll = $('tl-scroll'), stage = $('stage');
+  const svg = $('net') as unknown as SVGSVGElement;
+  const cfg = JSON.parse(stage.dataset.cfg!);
+  const { start, end, now, merge, lineGen, lineRootMin } = cfg as {
+    start: number; end: number; now: number; merge: Record<number, number>; lineGen: number; lineRootMin: number;
+  };
+  const years = Math.max(1, end - start);
+  const rods: { k: number; color: string; name: string; slug: string; desc: string; side: string; w: number; c: number; h: number }[] = cfg.rods;
+  const rodBy = new Map(rods.map((r) => [r.k, r]));
+  const leaves = (n: number): number[] => (n >= lineRootMin ? (rodBy.has(n) ? [n] : []) : [...leaves(2 * n), ...leaves(2 * n + 1)]);
+  const RAD: Record<string, number> = { gen: 6.5, loc: 6, m: 5, b: 4, d: 3.5, e: 4 };
+  const PRIO: Record<string, number> = { gen: 0, loc: 1, m: 2, e: 3, b: 4, d: 5 };
+  const GAP = 3.6;
+  const CH = 6.1;
+
+  const sts: St[] = [...stage.querySelectorAll<HTMLElement>('.mst')].map((el) => ({
+    el, t: +el.dataset.t!, o: el.dataset.o === 'h' ? 'h' : el.dataset.o!.split(',').map(Number), z: el.dataset.z!, n: +el.dataset.n!, x: 0, y: 0, r: RAD[el.dataset.z!] ?? 3.5,
+  }));
+  const blks = [...stage.querySelectorAll<HTMLElement>('.blk')];
+  const slvs = [...stage.querySelectorAll<HTMLElement>('.slv')];
+
+  const genOf = (k: number) => Math.floor(Math.log2(k));
+  const ownerOf = (k: number) => leaves(genOf(k) >= lineGen ? Math.floor(k / 2 ** (genOf(k) - lineGen)) : k);
+  const persons: Record<string, [number, number, number, string, string, string, string]> = cfg.persons;
+  const rls = [...stage.querySelectorAll<HTMLElement>('.rl')];
+  const plab = $('plab');
+  let selK = 0, selR = 0, selB: HTMLElement | null = null;
+  let ppy = 4;
+  let initialized = false;
+  const MIN = 1, MAX = 160, LABEL_PPY = 7;
+  const MAJOR = new Set(['gen', 'loc', 'm', 'e']);
+  const labelOk = (s: St) => (s.z === 'gen' || s.z === 'loc' ? ppy >= 2 : ppy >= LABEL_PPY);
+  const lw = () => parseFloat(getComputedStyle(tl).getPropertyValue('--lw')) || 128;
+  const fitPpy = () => Math.max(MIN, (scroll.clientWidth - lw() - 8) / years);
+
+  type Knot = [number, number];
+  const sPath = (k: Knot[]) => k.map(([x, y], i) => {
+    if (!i) return `M${x.toFixed(1)} ${y.toFixed(1)}`;
+    const [px, py] = k[i - 1], h = (x - px) / 2;
+    return py === y ? `L${x.toFixed(1)} ${y.toFixed(1)}` : `C${(px + h).toFixed(1)} ${py.toFixed(1)} ${(x - h).toFixed(1)} ${y.toFixed(1)} ${x.toFixed(1)} ${y.toFixed(1)}`;
+  }).join('');
+
+  function evalY(k: Knot[], x: number) {
+    if (x <= k[0][0]) return k[0][1];
+    for (let i = 1; i < k.length; i++) {
+      const [x0, y0] = k[i - 1], [x1, y1] = k[i];
+      if (x > x1) continue;
+      if (y0 === y1 || x1 === x0) return y1;
+      const f = (x - x0) / (x1 - x0);
+      let lo = 0, hi = 1;
+      for (let j = 0; j < 18; j++) {
+        const u = (lo + hi) / 2;
+        if (1.5 * u * (1 - u) + u * u * u < f) lo = u; else hi = u;
+      }
+      const u = (lo + hi) / 2;
+      return y0 + (y1 - y0) * (3 * u * u - 2 * u * u * u);
+    }
+    return k[k.length - 1][1];
+  }
+
+  function stagger(items: St[], cy: number, half: number, rowH: number, labelOf: (s: St) => boolean) {
+    const maxOff = Math.max(0, Math.floor((half - rowH / 2) / rowH));
+    const ends = new Map<number, number>();
+    const free = (o: number, x0: number) => Math.abs(o) <= maxOff && (ends.get(o) ?? -Infinity) < x0;
+    let prev = 0, lastX = -Infinity;
+    for (const it of items) {
+      const x0 = it.x - it.r - 2, w = it.r * 2 + 4 + (labelOf(it) ? it.n * CH + 8 : 0);
+      let o = prev;
+      if (!free(prev, x0) && it.x - lastX >= rowH * 0.9) {
+        const toward = prev > 0 ? prev - 1 : prev + 1, away = prev > 0 ? prev + 1 : prev - 1;
+        o = [prev === 0 ? -1 : toward, prev === 0 ? 1 : away].find((c) => free(c, x0)) ?? prev;
+      }
+      ends.set(o, Math.max(ends.get(o) ?? -Infinity, x0 + w));
+      it.y = cy + o * rowH;
+      prev = o;
+      lastX = it.x;
+    }
+  }
+
+  const sw = stage.parentElement!;
+
+  function layout() {
+    if (!stage.clientHeight || !scroll.clientWidth) return;
+    const W = years * ppy, H = stage.clientHeight, labels = ppy >= LABEL_PPY;
+    const X = (t: number) => (t - start) * ppy;
+    const rowH = labels ? 15 : 9;
+    svg.setAttribute('width', String(W));
+    svg.setAttribute('height', String(H));
+    sts.forEach((s) => (s.x = X(s.t)));
+
+    const BR = 18, nRows = blks.reduce((m, b) => Math.max(m, +b.dataset.row! + 1), 0);
+    const hasHist = blks.length > 0 || sts.some((s) => s.o === 'h');
+    const hz = hasHist ? Math.round(Math.min(170, Math.max(nRows * BR + 3 * 15 + 14, H * 0.24))) : 0;
+    const top0 = hz + 8, bot = H - 6, tw = rods.reduce((s, r) => s + r.w, 0) || 1;
+    let yy = top0;
+    for (const r of rods) { r.h = ((bot - top0) * r.w) / tw; r.c = yy + r.h / 2; yy += r.h; }
+
+    const baseY = (n: number): number => {
+      if (n >= lineRootMin) return rodBy.get(n)?.c ?? NaN;
+      const ys = [baseY(2 * n), baseY(2 * n + 1)].filter((v) => !isNaN(v));
+      return ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : NaN;
+    };
+    const NY: Record<number, number> = { 1: baseY(1) };
+    for (let n = 2; n < lineRootMin; n++) {
+      const by = baseY(n), py = NY[Math.floor(n / 2)];
+      NY[n] = isNaN(by) ? py : (by + py) / 2;
+    }
+    const nodeY = (n: number) => (n >= lineRootMin ? rodBy.get(n)?.c ?? NaN : NY[n]);
+    const bundleY = (n: number, r: number) => {
+      const ls = leaves(n);
+      return nodeY(n) + (ls.indexOf(r) - (ls.length - 1) / 2) * GAP;
+    };
+
+    const knots = new Map<number, Knot[]>();
+    const onPath: St[] = [];
+    for (const r of rods) {
+      const chain: number[] = [];
+      for (let n = Math.floor(r.k / 2); n >= 1; n = Math.floor(n / 2)) chain.push(n);
+      const xm = X(merge[chain[0]]);
+      const L1 = Math.min(140, Math.max(14, Math.abs(bundleY(chain[0], r.k) - r.c) * 1.1));
+      const own = sts.filter((s) => s.o !== 'h' && s.o.length === 1 && s.o[0] === r.k);
+      const pre = own.filter((s) => s.x < xm - L1 && MAJOR.has(s.z));
+      own.filter((s) => !pre.includes(s)).forEach((s) => onPath.push(s));
+      stagger(pre, r.c, r.h / 2, rowH, labelOk);
+      const x00 = Math.min(own[0]?.x ?? Infinity, xm - L1 - 30);
+      const k: Knot[] = [[x00, r.c], ...pre.filter((s) => s.x > x00).map((s): Knot => [s.x, s.y])];
+      for (const n of chain) {
+        const [lx, ly] = k[k.length - 1], ty = bundleY(n, r.k), x = X(merge[n]);
+        const L = Math.min(140, Math.max(14, Math.abs(ty - ly) * 1.1)), xs = Math.max(lx, x - L);
+        if (xs > lx) k.push([xs, ly]);
+        k.push([Math.max(x, lx + 1), ty]);
+      }
+      k.push([X(now), k[k.length - 1][1]]);
+      knots.set(r.k, k);
+    }
+
+    for (const s of [...onPath, ...sts.filter((st) => st.o !== 'h' && st.o.length > 1)]) {
+      const os = (s.o as number[]).filter((r) => knots.has(r));
+      if (os.length) s.y = os.reduce((a, r) => a + evalY(knots.get(r)!, s.x), 0) / os.length;
+    }
+
+    const hs = sts.filter((s) => s.o === 'h');
+    const hTop = nRows * BR + 6;
+    stagger(hs, (hTop + hz) / 2, (hz - hTop) / 2, ppy >= 2 ? 15 : 10, labelOk);
+
+    const out: string[] = [];
+    const step = ppy * 10 >= 22 ? 10 : 50;
+    for (let y = Math.ceil(start / step) * step; y <= end; y += step) {
+      out.push(`<line x1="${X(y).toFixed(1)}" x2="${X(y).toFixed(1)}" y1="0" y2="${H}" stroke="#d9cfbf" stroke-opacity="${y % 50 ? 0.45 : 0.8}"${y % 50 ? ' stroke-dasharray="2 4"' : ''}/>`);
+    }
+    for (const b of blks) {
+      const x0 = Math.max(0, X(+b.dataset.t0!)), x1 = Math.min(W, X(+b.dataset.t1!)), row = +b.dataset.row!;
+      out.push(`<rect x="${x0.toFixed(1)}" y="${row * BR}" width="${Math.max(2, x1 - x0).toFixed(1)}" height="${H - row * BR}" fill="${cfg.hist}" opacity="${b === selB ? 0.24 : row ? 0.06 : 0.1}"/>`);
+      Object.assign(b.style, { left: `${x0}px`, top: `${row * BR}px`, width: `${Math.max(4, x1 - x0 - 1)}px` });
+      b.classList.toggle('nolab', x1 - x0 < 44);
+      b.dataset.x0 = String(x0);
+      b.dataset.w = String(x1 - x0);
+    }
+    if (hasHist) out.push(`<line x1="0" x2="${W}" y1="${hz + 2}" y2="${hz + 2}" stroke="${cfg.hist}" stroke-opacity="0.25" stroke-dasharray="3 4"/>`);
+
+    for (const el of slvs) {
+      const os = el.dataset.o!.split(',').map(Number).filter((r) => knots.has(r));
+      const x0 = Math.max(0, X(+el.dataset.t0!), ...os.map((r) => knots.get(r)![0][0])), x1 = X(+el.dataset.t1!);
+      el.classList.toggle('inr', os.includes(selR));
+      if (!os.length || x1 - x0 < 2) { el.style.display = 'none'; continue; }
+      for (const r of os) {
+        const k = knots.get(r)!, pts: string[] = [];
+        for (let i = 0; i <= 24; i++) {
+          const x = x0 + ((x1 - x0) * i) / 24;
+          pts.push(`${x.toFixed(1)},${evalY(k, x).toFixed(1)}`);
+        }
+        const rod = rodBy.get(r)!;
+        out.push(`<polyline points="${pts.join(' ')}" fill="none" stroke="${rod.color}" stroke-width="15" stroke-linecap="round" stroke-linejoin="round" opacity="0.35" data-s="${rod.side}" data-r="${r}"${r === selR ? ' class="inr"' : ''}/>`);
+      }
+      const y = os.length ? os.reduce((a, r) => a + evalY(knots.get(r)!, x0), 0) / os.length : 0;
+      Object.assign(el.style, { left: `${x0}px`, top: `${y - 14}px`, maxWidth: `${Math.max(40, x1 - x0)}px`, display: labels || x1 - x0 > 60 ? '' : 'none' });
+    }
+
+    if (hs.length > 1) out.push(`<path d="${sPath(hs.map((s) => [s.x, s.y]))}" fill="none" stroke="${cfg.hist}" stroke-width="3" stroke-linecap="round" opacity="0.8"/>`);
+    const inr = (r: number) => (r === selR ? ' class="inr"' : '');
+    for (const [r, k] of knots) {
+      const rod = rodBy.get(r)!;
+      out.push(`<path d="${sPath(k)}" fill="none" stroke="#3b2e22" stroke-width="4.2" stroke-linecap="round" opacity="0.4" data-s="${rod.side}" data-r="${r}"${inr(r)}/>`);
+    }
+    for (const [r, k] of knots) {
+      const rod = rodBy.get(r)!;
+      out.push(`<path d="${sPath(k)}" fill="none" stroke="${rod.color}" stroke-width="2.6" stroke-linecap="round" data-s="${rod.side}" data-r="${r}"${inr(r)}/>`);
+    }
+    const escSvg = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    for (const [r, k] of knots) out.push(`<path class="tr${r === selR ? ' inr' : ''}" d="${sPath(k)}" fill="none" stroke="transparent" stroke-width="12" data-r="${r}" data-rk="${r}"><title>${escSvg(rodBy.get(r)!.name)}</title></path>`);
+
+    if (selK && persons[selK]) {
+      const [b, d, unc] = persons[selK], os = ownerOf(selK).filter((r) => knots.has(r));
+      const x0 = X(b), x1 = X(d), n = Math.min(200, Math.max(8, Math.round((x1 - x0) / 6))), pts: string[] = [];
+      if (os.length) {
+        for (let i = 0; i <= n; i++) {
+          const x = x0 + ((x1 - x0) * i) / n;
+          pts.push(`${x.toFixed(1)},${(os.reduce((a, r) => a + evalY(knots.get(r)!, x), 0) / os.length).toFixed(1)}`);
+        }
+      }
+      const col = os.length === 1 ? rodBy.get(os[0])!.color : cfg.root;
+      if (pts.length) {
+        out.push(
+          `<polyline points="${pts.join(' ')}" fill="none" stroke="#3b2e22" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" opacity="${unc ? 0.3 : 0.6}"/>`,
+          `<polyline points="${pts.join(' ')}" fill="none" stroke="${col}" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"${unc ? ' stroke-dasharray="10 5"' : ''}/>`,
+        );
+      }
+      const [px, py] = (pts[0] ?? '0,0').split(',').map(Number);
+      plab.textContent = `${persons[selK][4]} ${persons[selK][5]}`;
+      Object.assign(plab.style, { left: `${Math.max(2, px)}px`, top: `${py}px` });
+    }
+    plab.hidden = !selK || !persons[selK];
+    wrap.classList.toggle('pkon', !!selK);
+    filterList();
+    svg.innerHTML = out.join('');
+
+    const dots = sts.map((s) => [s.x - s.r, s.y - s.r, s.x + s.r, s.y + s.r]);
+    const boxes: number[][] = [];
+    const hit = (b: number[], o: number[]) => b[0] < o[2] && o[0] < b[2] && b[1] < o[3] && o[1] < b[3];
+
+    for (const el of rls) {
+      const r = +el.dataset.line!, k = knots.get(r);
+      if (!k) continue;
+      const [x, y] = k[0], w = el.textContent!.length * 6.6 + 14;
+      const opts = [[x - 8 - w, y - 8, x - 8, y + 8], [x + 4, y - 28, x + 4 + w, y - 10]].filter((b) => b[0] >= 0);
+      const i = opts.findIndex((b) => !boxes.some((o) => hit(b, o)) && !dots.some((o) => hit(b, o)));
+      Object.assign(el.style, { left: `${x}px`, top: `${y}px`, display: i < 0 ? 'none' : '' });
+      el.classList.toggle('in', i >= 0 && opts[i][1] < y - 20);
+      el.classList.toggle('inr', r === selR);
+      if (i >= 0) boxes.push(opts[i]);
+    }
+    const pk = (s: St) => !!selK && (s.el.dataset.k ?? '').split(',').includes(String(selK));
+    const pri = (s: St) => pk(s) || s.el.dataset.top === '1';
+    for (const s of [...sts].sort((a, b) => +pri(b) - +pri(a) || PRIO[a.z] - PRIO[b.z] || a.t - b.t)) {
+      s.el.style.left = `${s.x}px`;
+      s.el.style.top = `${s.y}px`;
+      s.el.classList.toggle('pk', pk(s));
+      s.el.classList.toggle('inr', !!selR && s.o !== 'h' && s.o.includes(selR));
+      let show = (labelOk(s) || pri(s)) && s.x + s.r + 8 + s.n * CH < W + 40;
+      if (show) {
+        const b = [s.x + s.r + 2, s.y - 7, s.x + s.r + 8 + s.n * CH, s.y + 7];
+        show = !boxes.some((o) => hit(b, o)) && (pri(s) || !dots.some((o) => hit(b, o)));
+        if (show) boxes.push(b);
+      }
+      s.el.classList.toggle('lab', show);
+    }
+
+    sw.querySelectorAll<HTMLElement>('.gl').forEach((g) => {
+      g.style.top = `${g.dataset.line ? rodBy.get(+g.dataset.line)!.c : (hTop + hz) / 2}px`;
+      if (!g.dataset.line) g.hidden = !hasHist;
+      g.classList.toggle('inr', !!selR && g.dataset.line === String(selR));
+    });
+    wrap.classList.toggle('hr', !!selR);
+  }
+
+  const stickBlocks = () => {
+    const vis = scroll.scrollLeft;
+    for (const b of blks) b.style.paddingLeft = `${Math.max(5, Math.min(vis - +b.dataset.x0!, +b.dataset.w! - 60) + 5)}px`;
+  };
+  scroll.addEventListener('scroll', stickBlocks, { passive: true });
+
+  const fitHeight = () => {
+    if (!sw.offsetParent) return;
+    const top = sw.getBoundingClientRect().top + scrollY, reserve = Math.max(90, innerHeight * 0.12);
+    const minH = rods.length > 8 ? 460 : 320;
+    sw.style.height = `${Math.round(Math.min(760, Math.max(minH, innerHeight - top - reserve)))}px`;
+  };
+
+  const lis = [...wrap.querySelectorAll<HTMLElement>('.tl-list li')], listH = $('list-h');
+  let listKey = '';
+  function filterList() {
+    const key = `${selK}/${selR}`;
+    if (key === listKey) return;
+    listKey = key;
+    const has = (v: string | undefined, x: number) => (v ?? '').split(',').includes(String(x));
+    for (const li of lis) li.hidden = selK ? !has(li.dataset.k, selK) : selR ? !has(li.dataset.o, selR) : false;
+    const rod = selR && rodBy.get(selR)?.name;
+    listH.textContent = selK ? `Events: ${persons[selK]?.[4] ?? ''}` : selR ? `Events in the ${rod} line` : 'All events';
+  }
+
+  let raf = 0;
+  const relayout = () => {
+    if (!sw.offsetParent) return;
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(() => { fitHeight(); layout(); });
+  };
+
+  function setPpy(next: number, cx = (scroll.clientWidth + lw()) / 2) {
+    next = Math.min(MAX, Math.max(MIN, next));
+    const yr = (scroll.scrollLeft + cx - lw()) / ppy;
+    ppy = next;
+    tl.style.setProperty('--ppy', `${ppy}px`);
+    tl.classList.toggle('small', ppy < 12);
+    layout();
+    scroll.scrollLeft = yr * ppy + lw() - cx;
+    stickBlocks();
+  }
+
+  wrap.querySelectorAll<HTMLButtonElement>('.m-seg [data-f]').forEach((b) => {
+    b.addEventListener('click', () => {
+      wrap.dataset.f = b.dataset.f!;
+      wrap.querySelectorAll('.m-seg [data-f]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    });
+  });
+
+  wrap.querySelectorAll<HTMLButtonElement>('[data-zoom]').forEach((b) => b.addEventListener('click', () => {
+    const z = b.dataset.zoom;
+    if (z === 'fit') { setPpy(fitPpy()); scroll.scrollLeft = 0; }
+    else setPpy(ppy * (z === 'in' ? 1.6 : 1 / 1.6));
+  }));
+
+  scroll.addEventListener('wheel', (ev) => {
+    if (!ev.ctrlKey && !ev.metaKey) return;
+    ev.preventDefault();
+    const r = scroll.getBoundingClientRect();
+    setPpy(ppy * Math.exp(-ev.deltaY * 0.0025), ev.clientX - r.left);
+  }, { passive: false });
+  addEventListener('resize', relayout);
+
+  let drag: { x: number; sl: number; moved: boolean } | null = null;
+  let suppressClick = false;
+  scroll.addEventListener('pointerdown', (ev) => {
+    if (ev.pointerType !== 'mouse' || ev.button !== 0) return;
+    drag = { x: ev.clientX, sl: scroll.scrollLeft, moved: false };
+  });
+  addEventListener('pointermove', (ev) => {
+    if (!drag) return;
+    const dx = ev.clientX - drag.x;
+    if (!drag.moved && Math.abs(dx) < 4) return;
+    if (!drag.moved) { drag.moved = true; scroll.classList.add('dragging'); }
+    scroll.scrollLeft = drag.sl - dx;
+  });
+  addEventListener('pointerup', () => {
+    if (drag?.moved) { suppressClick = true; setTimeout(() => (suppressClick = false), 0); }
+    drag = null;
+    scroll.classList.remove('dragging');
+  });
+  scroll.addEventListener('click', (ev) => { if (suppressClick) { ev.stopPropagation(); ev.preventDefault(); } }, true);
+
+  const det = $('tl-detail');
+  const link = (id: string, h?: string, text?: string) => { const a = $(id) as HTMLAnchorElement; a.hidden = !h; a.href = h ?? '#'; a.textContent = text ?? ''; };
+  function showDetail(d: { title?: string; date?: string; lane?: string; place?: string; desc?: string; hyp?: string; src?: string; srctext?: string }, src2?: [string, string]) {
+    $('d-title').textContent = d.title ?? '';
+    $('d-date').textContent = d.date ? ` · ${d.date}` : '';
+    $('d-lane').textContent = d.lane ?? '';
+    $('d-place').textContent = d.place ? ` · ${d.place}` : '';
+    $('d-desc').textContent = d.desc ?? '';
+    $('d-hyp').hidden = !d.hyp;
+    link('d-src', d.src, d.srctext ?? 'Source');
+    link('d-src2', src2?.[0], src2?.[1]);
+    det.hidden = false;
+  }
+
+  const setHash = () => history.replaceState(null, '', selK ? `#person=${selK}` : selR ? `#line=${selR}` : location.pathname + location.search);
+  function selectLine(r: number) {
+    selR = selR === r ? 0 : r;
+    selK = 0;
+    selB = null;
+    wrap.querySelectorAll('.sel').forEach((x) => x.classList.remove('sel'));
+    layout();
+    setHash();
+    const rod = rodBy.get(r);
+    if (selR && rod) showDetail({ title: rod.name, lane: 'Family line', desc: rod.desc, src: `/line/${rod.slug}/`, srctext: 'Line page' });
+  }
+  function selectPerson(k: number) {
+    const p = persons[k];
+    if (!p) return;
+    selK = k;
+    selR = 0;
+    selB = null;
+    wrap.querySelectorAll('.sel').forEach((x) => x.classList.remove('sel'));
+    layout();
+    setHash();
+    scroll.scrollLeft = Math.max(0, (p[0] - start) * ppy - (scroll.clientWidth - lw()) / 3);
+    const os = ownerOf(k), rod = os.length === 1 && rodBy.get(os[0]) ? rodBy.get(os[0])!.name : 'Parents & grandparents';
+    showDetail({ title: p[4], date: p[5], lane: rod, desc: p[6], src: `/person/${p[3]}/`, srctext: 'Person page' });
+  }
+
+  const find = $('metro-find') as HTMLInputElement;
+  find.addEventListener('change', () => {
+    const o = [...document.querySelectorAll<HTMLOptionElement>('#metro-find-list option')].find((x) => x.value === find.value);
+    if (o) { selectPerson(+o.dataset.k!); find.blur(); }
+  });
+  stage.addEventListener('click', (ev) => {
+    const tgt = ev.target as Element;
+    const tr = tgt.closest<SVGElement>('[data-rk]');
+    if (tr) { selectLine(+tr.dataset.rk!); return; }
+    const el = tgt.closest<HTMLElement>('.blk, .slv, .mst');
+    wrap.querySelectorAll('.sel').forEach((x) => x.classList.remove('sel'));
+    if (!el) { if (selK || selR || selB) { selK = 0; selR = 0; selB = null; layout(); setHash(); } return; }
+    el.classList.add('sel');
+    selB = el.classList.contains('blk') ? el : null;
+    const k = +(el.dataset.k?.split(',')[0] ?? 0), p = persons[k];
+    selK = p ? k : 0;
+    selR = 0;
+    layout();
+    setHash();
+    showDetail(el.dataset, p && !el.dataset.src?.startsWith(`/person/${p[3]}/`) ? [`/person/${p[3]}/`, `${p[4]} ${p[5]} – person page`] : undefined);
+  });
+  sw.querySelectorAll<HTMLElement>('.gl[data-line]').forEach((g) => g.addEventListener('click', () => selectLine(+g.dataset.line!)));
+  addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && (selK || selR || selB)) { selK = 0; selR = 0; selB = null; layout(); setHash(); } });
+
+  const cur = $('cur'), curY = $('cur-y');
+  const spans = Object.values(persons).map((p) => [p[0], p[1]]);
+  const alive = (n: number) => (n === 1 ? '~1 ancestor alive' : `~${n} ancestors alive`);
+  stage.addEventListener('pointermove', (ev) => {
+    if (ev.pointerType !== 'mouse') return;
+    const x = ev.clientX - stage.getBoundingClientRect().left, y = Math.floor(start + x / ppy);
+    cur.hidden = false;
+    cur.style.left = `${x}px`;
+    curY.textContent = `${y}: ${alive(spans.filter(([b, d]) => b <= y + 0.5 && y + 0.5 <= d).length)}`;
+    cur.classList.toggle('flip', x - scroll.scrollLeft > scroll.clientWidth - lw() - 190);
+  });
+  stage.addEventListener('pointerleave', () => (cur.hidden = true));
+
+  function initOrShow() {
+    if (!sw.offsetParent) return;
+    fitHeight();
+    if (!initialized) {
+      initialized = true;
+      const fit = (scroll.clientWidth - lw() - 8) / years;
+      setPpy(Math.max(fitPpy(), fit < 2 ? 4 : 0));
+      scroll.scrollLeft = fit < 2 ? scroll.scrollWidth : 0;
+      const hm = location.hash.match(/^#(person|line)=(\d+)$/);
+      if (hm) hm[1] === 'person' ? selectPerson(+hm[2]) : rodBy.has(+hm[2]) && selectLine(+hm[2]);
+    } else {
+      layout();
+    }
+  }
+  wrap.addEventListener('metro:show', initOrShow);
+  initOrShow();
+</script>

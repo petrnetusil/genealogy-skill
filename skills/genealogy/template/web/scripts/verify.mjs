@@ -6,7 +6,7 @@
 import { npxSync } from "./npx.mjs";
 import { existsSync, readFileSync } from "node:fs";
 
-const GATE = /document\.cookie\s*=\s*'genealogy=/;   // the login page (login.html from tools/export_web.py)
+const GATE = /fetch\(\s*['"]\/login['"]|document\.cookie\s*=\s*['"]genealogy=/;   // the login page (login.html from tools/export_web.py)
 // the export builds the Netlify gate only with a question in the settings; the Cloudflare gate always, for an open site with OPEN = true
 const hasGate = existsSync("netlify/edge-functions/gate.js") ||
   (existsSync("cloudflare/worker.js") && !/OPEN = true/.test(readFileSync("cloudflare/worker.js", "utf8")));

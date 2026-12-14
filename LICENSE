@@ -29,14 +29,26 @@ Their copyright notices are retained; the individual files name the exact source
 
 - Copyright (c) Zbyšek Voda – rodokmen-plus (https://github.com/zbysekvoda/rodokmen-plus)
 - Copyright (c) Vojtěch Pražák – cases of competing candidates (sarsonj/rodokmen-skill PR #126)
-- Copyright (c) Jakub Valenta (xsigik) – sieve, contact sheets, helper brief
+- Copyright (c) Jakub Valenta (xsigik) – sieve, contact sheets, helper brief, ancestral houses, lifespan timeline, names-by-line statistics
+- Copyright (c) Vojtěch Žoha (vzoha) – dejiny-domu-skill (https://github.com/vzoha/dejiny-domu-skill): ancestral house & village history methodology, historical maps, visual archives, ellipse highlighting, validation, and map-comparator concepts
+- Copyright (c) PaznerA – family metro timeline and ancestral house page improvements (https://github.com/PaznerA/rodokmen-skill; sarsonj/rodokmen-skill PR #269, PaznerA/rodokmen-skill PR #228)
+- Copyright (c) mpeterka – markdown image export support (https://github.com/mpeterka/rodokmen-skill)
+- Copyright (c) peter-pfeifer – Kurrent paleography and register-reading pitfalls (https://github.com/peter-pfeifer/ck-pedigree)
+- Copyright (c) dano6 – Hungarian National Archives (MNL) census and urbarium tool (https://github.com/dano6/rodokmen-skill)
+- Copyright (c) miloslavPansky – 1654 Bohemian Tax Roll (Berní rula) search tool (https://github.com/miloslavPansky/rodokmen-skill)
+- Copyright (c) arcao – ancestor signatures and marks gallery (https://github.com/arcao/rodokmen-skill; sarsonj/rodokmen-skill PR #239)
 - Copyright (c) Jozef Izso (jozefizso) – Slovakiana census sheets, audit brief
 - Copyright (c) srameko – victim databases, consent, godparents, search queue
 - Copyright (c) hnizdiljan – Kramerius server option, persecuted-persons database, historical events
-- Copyright (c) xkraust – data writer improvements
+- Copyright (c) xkraust – data writer improvements, GEDCOM 5.5.1 export and diff merge
 - Copyright (c) mplisek – chronology checks
 - Copyright (c) vlastimilvasek – searched-books overview idea
 - Copyright (c) Václav Miller (vmi43) – fan chart merging of shared ancestors
 - Copyright (c) Michal Kos (micl79) – sources beyond registers
 
 All of the above are distributed under the same MIT License terms as stated above.
+
+--------------------------------------------------------------------------------
+Public domain assets
+
+- BEV Wien / Wikimedia Commons (Public Domain) – 1824 Franciscan stable cadastre legend

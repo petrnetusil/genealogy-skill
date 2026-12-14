@@ -14,18 +14,36 @@ Usage:
 
 Volume descriptions are cached in work/.cache_aron/<apu_id>.json (inside the project folder).
 """
-import glob, json, math, os, shutil, ssl, subprocess, sys, tempfile, time, urllib.error, urllib.request
 import concurrent.futures as cf
+import glob
+import http.client
+import io
+import json
+import math
+import os
+import shutil
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
 import xml.etree.ElementTree as ET
-import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import polite  # noqa: E402 – brake against being blocked by the archive (shared request limit, tools/polite.py)
-import cache  # noqa: E402 – crop and reduction from the stored scan
+
 for _s in (sys.stdout, sys.stderr):   # UTF-8 output on Windows too without -X utf8 (cp1250 cannot print e.g. "→")
     if hasattr(_s, "reconfigure"):
         _s.reconfigure(encoding="utf-8", errors="replace")
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import cache  # noqa: E402 – crop and reduction from the stored scan
+import data_io  # noqa: E402 – safe atomic writes under file lock
+import polite  # noqa: E402 – brake against being blocked by the archive (shared request limit, tools/polite.py)
+
 API = "https://aron.vychodoceskearchivy.cz/api/aron"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHE = os.path.join(ROOT, "work", ".cache_aron")
+CHUNK_SIZE = 65536
 
 
 def magick():
@@ -38,13 +56,24 @@ def magick():
     return m
 
 
+def _read_stream(resp):
+    """Read an HTTP response in chunks so large payloads (>490 KB) do not fail in a single buffer read."""
+    buf = io.BytesIO()
+    while True:
+        chunk = resp.read(CHUNK_SIZE)
+        if not chunk:
+            break
+        buf.write(chunk)
+    return buf.getvalue()
+
+
 def get(url, binary=False, tries=4):
     for attempt in range(tries):
         try:
             with urllib.request.urlopen(url, timeout=90) as r:
-                data = r.read()
+                data = _read_stream(r)
             return data if binary else data.decode("utf-8")
-        except OSError:
+        except (OSError, http.client.HTTPException):   # IncompleteRead on large volumes (>490 KB JSON) or >2 MB scans
             if attempt == tries - 1:
                 raise
             time.sleep(2 * (attempt + 1))
@@ -53,14 +82,16 @@ def get(url, binary=False, tries=4):
 def volume(apu_id):
     os.makedirs(CACHE, exist_ok=True)
     path = os.path.join(CACHE, apu_id + ".json")
-    if not os.path.exists(path):
-        data = get(f"{API}/apu/{apu_id}")
-        tmp = f"{path}.{os.getpid()}.tmp"
-        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-            f.write(data)
-        os.replace(tmp, path)  # atomic, safe when several processes fetch the same volume
-    with open(path, encoding="utf-8-sig") as f:
-        return json.load(f)
+    if os.path.exists(path):
+        try:
+            with open(path, encoding="utf-8-sig") as f:
+                return json.load(f)
+        except ValueError:
+            pass   # corrupt cache file — re-fetch cleanly
+    data = get(f"{API}/apu/{apu_id}")
+    parsed = json.loads(data)   # verify complete JSON before caching atomically
+    data_io.atomic_write_text(path, data, encoding="utf-8", newline="\n", lock=True)
+    return parsed
 
 
 def tiles_by_order(vol):
@@ -169,11 +200,11 @@ def no_image(vol, tiles, n):
     sys.exit(f"Image {n} is not in the volume – the volume has images {min(tiles)}–{max(tiles)} (aron_img.py <apu_id> info).")
 
 
-NET_ERRORS = (urllib.error.URLError, ssl.SSLError, ConnectionError, TimeoutError)   # network errors (not local files)
+NET_ERRORS = (urllib.error.URLError, ssl.SSLError, ConnectionError, TimeoutError, http.client.HTTPException)
 
 
 def archive_error(e):
-    """Outage on ARON's side (certificate, another page instead of the image, server not answering): message, no traceback."""
+    """Outage on ARON's side (certificate, truncated transfer, server not answering): message, no traceback."""
     reason = getattr(e, "reason", e)
     if isinstance(reason, ssl.SSLError) or isinstance(e, ET.ParseError):
         sys.exit("ARON: the image server has an invalid certificate or returns another page instead of the image – a "
@@ -181,13 +212,17 @@ def archive_error(e):
                  "volumes can still be planned. Do not switch off certificate checking.")
     if isinstance(e, urllib.error.HTTPError):
         sys.exit(f"ARON returned HTTP error {e.code} – a problem on the archive's side, try again later.")
+    if isinstance(e, http.client.HTTPException):
+        sys.exit(f"ARON cut off the transfer before it finished ({type(e).__name__}: {e}) – this happens on very large "
+                 "volumes or brief outages; try again in a few minutes.")
     sys.exit(f"ARON does not answer ({reason}) – try again later.")
 
 
-if __name__ == "__main__":
-    if len(sys.argv) < 3 or sys.argv[1] in ("-h", "--help"):
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if len(argv) < 2 or argv[0] in ("-h", "--help"):
         sys.exit(__doc__)
-    apu = sys.argv[1]
+    apu = argv[0]
     try:
         vol = volume(apu)
     except urllib.error.HTTPError as e:
@@ -198,34 +233,33 @@ if __name__ == "__main__":
     except NET_ERRORS + (ValueError,) as e:
         archive_error(e)
     tiles = tiles_by_order(vol)
-    if sys.argv[2] == "info":
+    if argv[1] == "info":
         print(vol["name"], "|", vol.get("description"))
         print("scans:", len(tiles))
-        sys.exit(0)
-    if sys.argv[2] == "volume":
-        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        path = os.path.join(root, "data", "volumes.json")
-        vols = json.load(open(path, encoding="utf-8-sig")) if os.path.exists(path) else {}
-        fonds, _, rest = vol["name"].partition(": ")
-        vols[apu[:8]] = dict(archive=fonds if rest else "", portal="ARON", title=rest or vol["name"],
-                             description=(vol.get("description") or "")[:300], images=len(tiles),
-                             url=f"https://aron.vychodoceskearchivy.cz/apu/{vol['id']}")
-        with open(path, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(vols, f, ensure_ascii=False, indent=1)
+        return
+    if argv[1] == "volume":
+        path = os.path.join(ROOT, "data", "volumes.json")
+        with data_io.file_lock(path):
+            vols = json.load(open(path, encoding="utf-8-sig")) if os.path.exists(path) else {}
+            fonds, _, rest = vol["name"].partition(": ")
+            vols[apu[:8]] = dict(archive=fonds if rest else "", portal="ARON", title=rest or vol["name"],
+                                 description=(vol.get("description") or "")[:300], images=len(tiles),
+                                 url=f"https://aron.vychodoceskearchivy.cz/apu/{vol['id']}")
+            data_io.atomic_write_json(path, vols, ensure_ascii=False, indent=1, trailing_newline=True, lock=True)
         print(apu[:8], "->", vols[apu[:8]]["title"])
-        sys.exit(0)
-    if sys.argv[2] == "link":
-        n = int(sys.argv[3])
+        return
+    if argv[1] == "link":
+        n = int(argv[2])
         dao = (vol.get("digitalObjects") or [{}])[0]
         pub = [f for f in dao.get("files", []) if f["type"] == "PUBLISHED" and f["order"] == n]
         if not pub:
             no_image(vol, tiles, n)
         print(f"https://aron.vychodoceskearchivy.cz/apu/{apu}/dao/{dao['id']}/file/{pub[0]['id']}")
-        sys.exit(0)
-    n = int(sys.argv[2])
-    lo = int(sys.argv[3]) if len(sys.argv) > 3 else 1
-    out = sys.argv[4] if len(sys.argv) > 4 else f"{apu[:8]}_{n:04d}.jpg"
-    crop = tuple(float(v) for v in sys.argv[5].split(",")) if len(sys.argv) > 5 else None
+        return
+    n = int(argv[1])
+    lo = int(argv[2]) if len(argv) > 2 else 1
+    out = argv[3] if len(argv) > 3 else f"{apu[:8]}_{n:04d}.jpg"
+    crop = tuple(float(v) for v in argv[4].split(",")) if len(argv) > 4 else None
     if n not in tiles:
         no_image(vol, tiles, n)
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
@@ -242,3 +276,7 @@ if __name__ == "__main__":
     except NET_ERRORS + (ET.ParseError,) as e:
         archive_error(e)
     print(path, "full size", dims)
+
+
+if __name__ == "__main__":
+    main()

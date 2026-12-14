@@ -1,30 +1,35 @@
 ---
 // Family tree statistics – numbers and simple charts (CSS/SVG, no libraries). Calculations in lib/statistics.js.
-// Design "Living family chronicle".
 import Base from '../layouts/Base.astro';
 import Ornament from '../components/Ornament.astro';
-import { genName, earliestYear, ordinal } from '../lib/data.js';
+import { genName, earliestYear, ordinal, config } from '../lib/data.js';
 import * as S from '../lib/statistics.js';
 
-const pctOf = (n, of) => (of ? Math.max(0.6, (n / of) * 100) : 0);
+const pctOf = (n, of) => (n && of ? Math.max(0.6, (n / of) * 100) : 0);
 const maxOcc = S.occupations[0]?.count ?? 1;
 const maxPlace = S.places[0]?.count ?? 1;
-const maxNameM = S.namesMen[0]?.count ?? 1, maxNameF = S.namesWomen[0]?.count ?? 1;
+const TOP = 12;
+const nameGroups = [['Men', S.namesByLine('M')], ['Women', S.namesByLine('F')]];
 const maxHist = Math.max(1, ...S.childHist.map((h) => h.count));
 const stTotal = S.status.reduce((s, x) => s + x.count, 0);
 const centuryName = (c) => ordinal(c);
 const num = (n) => String(n);
-const yrs = (n) => `${num(n)} years`;   // 65.1 years · 74 years
+const yrs = (n) => `${num(n)} years`;
 const maxLine = Math.max(1, ...S.lineStats.map((l) => l.count));
+const maxMonth = Math.max(1, ...S.marriageMonths.map((m) => m.count));
+const maxGapBucket = Math.max(1, ...S.spouseGapBuckets.map((b) => b.count));
+const maxDistBucket = Math.max(1, ...S.marriageDistBuckets.map((b) => b.count));
 const genLabel = (g) => genName(g).replace(/^\d+\w* generation \((.*)\)$/, '$1');
+const signedNum = (n) => (n < 0 ? `−${Math.abs(n)}` : String(n));
+const yearWord = (n) => (Math.abs(n) === 1 ? 'year' : 'years');
 ---
-<Base title="Statistics" description="The family tree in numbers – ancestors by generation, age at death, marriages, names, trades and places." wide>
+<Base title="Statistics" description="The family tree in numbers – ancestors by generation, lifespans, causes of death, marriages, names, trades, and places." wide>
   <section class="frontis">
     <p class="kicker">The family tree in numbers</p>
     <h1>Statistics</h1>
     <Ornament />
     <p class="summary">What the family tree tells us when we add up the ancestors: how many we know, how long they lived, when they married,
-      what they were called and how they earned a living. Only what has already been found in registers and family sources is counted.</p>
+      what they were called, and how they earned a living. Only what has already been found in registers and family sources is counted.</p>
   </section>
 
   <div class="stats">
@@ -32,142 +37,430 @@ const genLabel = (g) => genName(g).replace(/^\d+\w* generation \((.*)\)$/, '$1')
     <div><strong>{S.summary.ancestors ? Math.round((S.summary.documented / S.summary.ancestors) * 100) : 0} %</strong>documented in registers</div>
     <div><strong>{S.summary.generations}</strong>generations</div>
     <div><strong>{S.summary.records}</strong>register records</div>
-    <div><strong>{earliestYear}</strong>earliest year</div>
+    <div><strong>{earliestYear < 9999 ? earliestYear : '–'}</strong>earliest year</div>
     <div><strong>{S.summary.places}</strong>places on the map</div>
   </div>
 
-  <h2>Ancestors by generation</h2>
-  <p class="small muted">Each generation has twice as many ancestors as the one before (2, 4, 8 …). A full bar = we know them all; the darker part = documented in registers.
-    {S.summary.implex > 0 && <> Ancestors who appear in the tree more than once (relatives married relatives) are counted in each of their places.</>}</p>
-  <div class="sbars gens">
-    {S.generations.map((g) => (
-      <div class="sbar">
-        <span class="lab"><strong>{g.g}.</strong> {genLabel(g.g)}</span>
-        <span class="track" title={`${g.known} of ${g.total}`}>
-          <span class="fill known" style={`width:${pctOf(g.known, g.total)}%`}></span>
-          <span class="fill doc" style={`width:${pctOf(g.doc, g.total)}%`}></span>
-        </span>
-        <span class="val">{g.known} of {g.total.toLocaleString('en-GB')}{g.pct >= 1 ? <span class="muted"> · {num(g.pct)} %</span> : ''}</span>
+  {S.generations.length > 0 && (
+    <>
+      <h2>Ancestors by generation</h2>
+      <p class="small muted">Each generation has twice as many ancestors as the one before (2, 4, 8 …). A full bar = we know them all; the green part = documented in registers (or known directly in the family for immediate generations), the lighter part = probable.
+        {S.summary.implex > 0 && <> Ancestors who appear in the tree more than once (relatives married relatives) are counted in each of their places.</>}</p>
+      <div class="sbars gens">
+        {S.generations.map((g) => (
+          <div class="sbar">
+            <span class="lab"><strong>{g.g}.</strong> {genLabel(g.g)}</span>
+            <span class="track" title={g.certain === g.known ? `${g.known} of ${g.total}` : `${g.known} of ${g.total} (${g.certain} documented / family, ${g.known - g.certain} probable)`}>
+              <span class="fill known" style={`width:${pctOf(g.known, g.total)}%`}></span>
+              <span class="fill doc" style={`width:${pctOf(g.certain, g.total)}%`}></span>
+            </span>
+            <span class="val">{g.known} of {g.total.toLocaleString('en-GB')}{g.pct >= 1 ? <span class="muted"> · {num(g.pct)} %</span> : ''}</span>
+          </div>
+        ))}
       </div>
-    ))}
-  </div>
+    </>
+  )}
 
   <div class="grid2 stat-grid">
-    <div class="card">
-      <h3>How certain we are</h3>
-      <div class="stack" role="img" aria-label={S.status.map((x) => `${x.label} ${x.count}`).join(', ')}>
-        {S.status.map((x) => <span class={`seg-${x.st}`} style={`width:${(x.count / stTotal) * 100}%`} title={`${x.label}: ${x.count}`}></span>)}
+    {stTotal > 0 && (
+      <div class="card">
+        <h3>How certain we are</h3>
+        <div class="stack" role="img" aria-label={S.status.map((x) => `${x.label} ${x.count}`).join(', ')}>
+          {S.status.map((x) => <span class={`seg-${x.st}`} style={`width:${(x.count / stTotal) * 100}%`} title={`${x.label}: ${x.count}`}></span>)}
+        </div>
+        <ul class="legend">
+          {S.status.map((x) => <li><span class={`dot seg-${x.st}`}></span>{x.label} <strong>{x.count}</strong></li>)}
+        </ul>
       </div>
-      <ul class="legend">
-        {S.status.map((x) => <li><span class={`dot seg-${x.st}`}></span>{x.label} <strong>{x.count}</strong></li>)}
-      </ul>
-    </div>
+    )}
     <div class="card">
       <h3>Earliest traces</h3>
       {S.oldestRecord && <p class="small">Earliest record: <a href={S.oldestRecord.href}>{S.oldestRecord.title}</a> <span class="muted">({S.oldestRecord.date}, {S.oldestRecord.kind})</span></p>}
       {S.oldestPerson && <p class="small">Earliest-born ancestor: <a href={S.oldestPerson.href}>{S.oldestPerson.name}</a> <span class="muted">(* {S.oldestPerson.year})</span></p>}
-      <p class="small">Records by kind: {S.recordKinds.map((k, i) => <>{i > 0 && ' · '}{k.name} <strong>{k.count}</strong></>)}</p>
+      {S.recordKinds.length > 0 && <p class="small">Records by kind: {S.recordKinds.map((k, i) => <>{i > 0 && ' · '}{k.name} <strong>{k.count}</strong></>)}</p>}
     </div>
   </div>
 
-  <h2>Lines</h2>
-  <div class="sbars">
-    {S.lineStats.map((l) => (
-      <div class="sbar">
-        <span class="lab"><span class="dot" style={`background:${l.color}`}></span> <a href={l.href}>{l.name}</a></span>
-        <span class="track"><span class="fill" style={`width:${pctOf(l.count, maxLine)}%;background:${l.color}`}></span></span>
-        <span class="val">{l.count} ancestors{l.oldest && <span class="muted"> · from {l.oldest}</span>}</span>
+  {S.lineStats.length > 0 && (
+    <>
+      <h2>Lines</h2>
+      <div class="sbars">
+        {S.lineStats.map((l) => (
+          <div class="sbar">
+            <span class="lab"><span class="dot" style={`background:${l.color}`}></span> <a href={l.href}>{l.name}</a></span>
+            <span class="track"><span class="fill" style={`width:${pctOf(l.count, maxLine)}%;background:${l.color}`}></span></span>
+            <span class="val">{l.count} ancestors{l.oldest && <span class="muted"> · from {l.oldest}</span>}</span>
+          </div>
+        ))}
       </div>
-    ))}
-  </div>
+    </>
+  )}
 
-  <h2>How long they lived</h2>
-  <p class="small muted">Average age at death of the ancestors whose birth and death we know (or the age given in the death record). These are adults only –
-    children who died young cannot be ancestors, so the numbers come out higher than the "life expectancy" of the time.</p>
-  <div class="duo-legend small"><span><span class="dot m"></span>men</span><span><span class="dot f"></span>women</span></div>
-  <div class="duo">
-    {S.lifeByCentury.map((r) => (
-      <div class="duo-row">
-        <span class="lab">{centuryName(r.century)} century</span>
-        <span class="bars">
-          {r.men != null && <span class="b m" style={`width:${r.men}%`}><span>{yrs(r.men)}</span></span>}
-          {r.women != null && <span class="b f" style={`width:${r.women}%`}><span>{yrs(r.women)}</span></span>}
-        </span>
-        <span class="val muted small">{r.menN} men · {r.womenN} women</span>
+  {(S.lifeAll.menN > 0 || S.lifeAll.womenN > 0) && (
+    <>
+      <h2>How long they lived</h2>
+      <p class="small muted">Average age at death of the ancestors whose birth and death we know (or the age given in the death record). These are adults only –
+        children who died young cannot be ancestors, so the numbers come out higher than the "life expectancy" of the time.</p>
+      <div class="duo-legend small"><span><span class="dot m"></span>men</span><span><span class="dot f"></span>women</span></div>
+      <div class="duo">
+        {S.lifeByCentury.map((r) => (
+          <div class="duo-row">
+            <span class="lab">{centuryName(r.century)} century</span>
+            <span class="bars">
+              {r.men != null && <span class="b m" style={`width:${r.men}%`}><span>{yrs(r.men)}</span></span>}
+              {r.women != null && <span class="b f" style={`width:${r.women}%`}><span>{yrs(r.women)}</span></span>}
+            </span>
+            <span class="val muted small">{r.menN} men · {r.womenN} women</span>
+          </div>
+        ))}
+        <div class="duo-row total">
+          <span class="lab"><strong>Overall</strong></span>
+          <span class="bars">
+            {S.lifeAll.men != null && <span class="b m" style={`width:${S.lifeAll.men}%`}><span>{yrs(S.lifeAll.men)}</span></span>}
+            {S.lifeAll.women != null && <span class="b f" style={`width:${S.lifeAll.women}%`}><span>{yrs(S.lifeAll.women)}</span></span>}
+          </span>
+          <span class="val muted small">{S.lifeAll.menN} men · {S.lifeAll.womenN} women</span>
+        </div>
       </div>
-    ))}
-    <div class="duo-row total">
-      <span class="lab"><strong>Overall</strong></span>
-      <span class="bars">
-        <span class="b m" style={`width:${S.lifeAll.men}%`}><span>{yrs(S.lifeAll.men)}</span></span>
-        <span class="b f" style={`width:${S.lifeAll.women}%`}><span>{yrs(S.lifeAll.women)}</span></span>
-      </span>
-      <span class="val muted small">{S.lifeAll.menN} men · {S.lifeAll.womenN} women</span>
-    </div>
-  </div>
-  <p class="small">Lived longest: {S.oldestLived.map((p, i) => <>{i > 0 && ' · '}<a href={p.href}>{p.name}</a> ({p.age})</>)}</p>
+      {S.oldestLived.length > 0 && <p class="small">Lived longest: {S.oldestLived.map((p, i) => <>{i > 0 && ' · '}<a href={p.href}>{p.name}</a> ({p.age})</>)}</p>}
+    </>
+  )}
 
-  <h2>Age at marriage</h2>
-  <div class="grid2 stat-grid">
-    {S.marriageAge.map((m) => (
-      <div class="card big-num">
-        <p class="kicker">{m.sex === 'M' ? 'Grooms' : 'Brides'}</p>
-        <strong>{num(m.avg)}</strong><span> years on average</span>
-        <p class="small muted">median {m.median} years · from {m.min} to {m.max} · from {m.n} marriages with a known year of birth</p>
+  {S.deathCausesN > 0 && (
+    <>
+      <h2 id="causes-of-death">Causes of death</h2>
+      <p class="small muted">
+        We know the recorded cause of death for {S.deathCausesN} of {S.deathsKnown} deceased ancestors. Older registers record it
+        only occasionally and in the wording of the era (old age, consumption, fever); for 20th-century relatives it often comes from death notices.
+        Click any row to see individual ancestors.{config.hasCustoms && <> <a href="/customs/">Period customs &amp; epidemics</a></>}
+      </p>
+      <table class="causes-table">
+        <thead><tr><th scope="col">Cause</th><th scope="col" class="num">Ancestors</th><th scope="col" class="share">Share</th></tr></thead>
+        <tbody>
+          {S.deathCauses.map((c) => (
+            <tr>
+              <td>
+                <details>
+                  <summary><strong>{c.name}</strong> <span class="muted small">· {c.desc}</span></summary>
+                  <ul class="small">
+                    {c.people.map((p) => <li><a href={p.href}>{p.name}</a>{p.dy && <span class="muted"> † {p.dy}</span>} – {p.cause}</li>)}
+                  </ul>
+                </details>
+              </td>
+              <td class="num">{c.people.length}</td>
+              <td class="share">
+                <span class="track"><span class="fill" style={`width:${pctOf(c.people.length, S.deathCausesN)}%`}></span></span>
+                <span class="muted small">{Math.round((c.people.length / S.deathCausesN) * 100)} %</span>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  )}
+
+  {(S.marriageAge.length > 0 || S.marriageMonthsTotal > 0) && (
+    <>
+      <h2>Age at marriage</h2>
+      {S.marriageAge.length > 0 && (
+        <div class="grid2 stat-grid">
+          {S.marriageAge.map((m) => (
+            <div class="card big-num">
+              <p class="kicker">{m.sex === 'M' ? 'Grooms' : 'Brides'}</p>
+              <strong>{num(m.avg)}</strong><span> years on average</span>
+              <p class="small muted">median {m.median} years · from {m.min} to {m.max} · from {m.n} marriages with a known birth year</p>
+            </div>
+          ))}
+        </div>
+      )}
+      {S.marriageByCentury.length > 0 && (
+        <div class="duo">
+          {S.marriageByCentury.map((r) => (
+            <div class="duo-row">
+              <span class="lab">{centuryName(r.century)} century</span>
+              <span class="bars">
+                {r.men != null && <span class="b m" style={`width:${r.men * 2}%`}><span>{num(r.men)}</span></span>}
+                {r.women != null && <span class="b f" style={`width:${r.women * 2}%`}><span>{num(r.women)}</span></span>}
+              </span>
+              <span class="val muted small">{r.menN} + {r.womenN} marriages</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {S.youngest.length > 0 && <p class="small">Youngest at the wedding: {S.youngest.map((p, i) => <>{i > 0 && ' · '}<a href={p.href}>{p.name}</a> ({p.age} years, {p.year})</>)}</p>}
+      {S.marriageMonthsTotal > 0 && (
+        <>
+          <h3>Which months they married in</h3>
+          <p class="small muted">
+            Of {S.marriageMonthsTotal} weddings with a known month, the most common were in{' '}
+            {S.marriageMonthsTop[0].full} ({S.marriageMonthsTop[0].count}×) and {S.marriageMonthsTop[1].full} ({S.marriageMonthsTop[1].count}×) –
+            rural weddings during summer and harvest were rare.
+            {config.hasCustoms && <> <a href="/customs/">Why mainly in winter?</a></>}
+          </p>
+          <div class="month-hist" role="img" aria-label={`Distribution of ${S.marriageMonthsTotal} weddings by month, peaking in ${S.marriageMonthsTop[0].full} and ${S.marriageMonthsTop[1].full}`}>
+            {S.marriageMonths.map((m) => (
+              <div class={`col${m.winter ? ' winter' : ''}`} title={`${m.full}: ${m.count} weddings`}>
+                <span class="n">{m.count}</span>
+                <span class="bar" style={`height:${m.count ? Math.max(3, (m.count / maxMonth) * 100) : 0}%`}></span>
+                <span class="x">{m.short}</span>
+              </div>
+            ))}
+          </div>
+          <div class="duo-legend small month-legend">
+            <span><span class="dot f"></span>pre-Advent &amp; Carnival months (Nov, Jan, Feb)</span>
+            <span><span class="dot winter-rest"></span>rest of the year</span>
+          </div>
+        </>
+      )}
+    </>
+  )}
+
+  {S.spouseGapStats.count >= 5 && (
+    <>
+      <h2 id="spouse-age-gap">Age gap between spouses</h2>
+      <p class="small muted">
+        For {S.spouseGapStats.count} married couples we know both birth years. Husbands were on average{' '}
+        <strong>{num(S.spouseGapStats.avg)}</strong> years older than their wives; in {S.spouseGapStats.wifeOlderCount} couples
+        ({S.spouseGapStats.wifeOlderPct} %) the wife was older.
+        {S.spouseGapStats.modeGap !== null && (
+          <> Most common gap: {signedNum(S.spouseGapStats.modeGap)} {yearWord(S.spouseGapStats.modeGap)} ({S.spouseGapStats.modeCount}×).</>
+        )}
+      </p>
+      <div class="gap-hist" role="img" aria-label={`Age gap for ${S.spouseGapStats.count} married couples`}>
+        {S.spouseGapBuckets.map((b) => (
+          <div class={`col${b.a < 0 ? ' neg' : ''}`} title={`${b.label}: ${b.count} couples`}>
+            <span class="n">{b.count || ''}</span>
+            <span class="bar" style={`height:${b.count ? Math.max(3, (b.count / maxGapBucket) * 100) : 0}%`}></span>
+            <span class="x">{b.a === -10 ? '−10−' : b.a === 20 ? '20+' : b.label}</span>
+          </div>
+        ))}
       </div>
-    ))}
-  </div>
-  <div class="duo">
-    {S.marriageByCentury.map((r) => (
-      <div class="duo-row">
-        <span class="lab">{centuryName(r.century)} century</span>
-        <span class="bars">
-          {r.men != null && <span class="b m" style={`width:${r.men * 2}%`}><span>{num(r.men)}</span></span>}
-          {r.women != null && <span class="b f" style={`width:${r.women * 2}%`}><span>{num(r.women)}</span></span>}
-        </span>
-        <span class="val muted small">{r.menN} + {r.womenN} marriages</span>
+      <p class="small muted center">birth-year difference (positive = husband older, negative = wife older)</p>
+    </>
+  )}
+
+  {S.marriageDistStats.count >= 5 && (
+    <>
+      <h2 id="marriage-distance">How far apart spouses came from</h2>
+      <p class="small muted">
+        Straight-line distance between the birthplaces of groom and bride for {S.marriageDistStats.count} couples where both are known.
+        Half of the couples came from within <strong>{num(S.marriageDistStats.medianKm)} km</strong> of each other,{' '}
+        and {S.marriageDistStats.samePct} % from the same place. Distances are approximate based on place coordinates on the map.
+      </p>
+      <div class="sbars dist-bars">
+        {S.marriageDistBuckets.map((b) => (
+          <div class="sbar">
+            <span class="lab">{b.label}</span>
+            <span class="track"><span class="fill place" style={`width:${pctOf(b.count, maxDistBucket)}%`}></span></span>
+            <span class="val">{b.count} {b.count === 1 ? 'couple' : 'couples'}</span>
+          </div>
+        ))}
       </div>
-    ))}
-  </div>
-  {S.youngest.length > 0 && <p class="small">Youngest at the wedding: {S.youngest.map((p, i) => <>{i > 0 && ' · '}<a href={p.href}>{p.name}</a> ({p.age} years, {p.year})</>)}</p>}
+      {S.marriageDistByCentury.length >= 2 && (
+        <div class="table-box stat-table-wrap">
+          <table class="stat-table">
+            <thead><tr><th scope="col">Century</th><th scope="col" class="num">Couples</th><th scope="col" class="num">Median distance</th></tr></thead>
+            <tbody>
+              {S.marriageDistByCentury.map((r) => (
+                <tr><td>{centuryName(r.century)} century</td><td class="num">{r.count}</td><td class="num">{num(r.medianKm)} km</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {S.farthestMarriages.length > 0 && (
+        <p class="small">Farthest apart: {S.farthestMarriages.map((d, i) => (
+          <>{i > 0 && ' · '}<a href={d.father.href}>{d.father.name}</a> &amp; <a href={d.mother.href}>{d.mother.name}</a> ({d.a} – {d.b}, {d.kmRound} km)</>
+        ))}</p>
+      )}
+    </>
+  )}
 
-  <h2>Most common first names</h2>
-  <div class="grid2 stat-grid">
-    {[['Men', S.namesMen, maxNameM, 'm'], ['Women', S.namesWomen, maxNameF, 'f']].map(([t, xs, mx, c]) => (
-      <div class="card">
-        <h3>{t}</h3>
-        <ol class="rank">
-          {xs.map((n) => <li><span class="nm">{n.name}</span><span class="track"><span class={`fill ${c}`} style={`width:${pctOf(n.count, mx)}%`}></span></span><span class="val">{n.count}×</span></li>)}
-        </ol>
+  {S.parentAge[0].n >= 5 && S.parentAge[1].n >= 5 && (
+    <>
+      <h2 id="parent-age">Parent age at childbirth</h2>
+      <p class="small muted">How old the father and mother were when a direct-line ancestor was born (not necessarily the first child in the family).</p>
+      <div class="grid2 stat-grid">
+        {S.parentAge.map((r) => (
+          <div class="card big-num">
+            <p class="kicker">{r.sex === 'M' ? 'Fathers' : 'Mothers'}</p>
+            <strong>{num(r.avg)}</strong><span> years on average</span>
+            <p class="small muted">median {r.median} years · from {r.min} to {r.max} · from {r.n} births</p>
+          </div>
+        ))}
       </div>
-    ))}
-  </div>
+      {S.parentAgeByCentury.length >= 2 && (
+        <div class="table-box stat-table-wrap">
+          <table class="stat-table">
+            <thead><tr><th scope="col">Child born in</th><th scope="col" class="num">Average father's age</th><th scope="col" class="num">Average mother's age</th></tr></thead>
+            <tbody>
+              {S.parentAgeByCentury.map((r) => (
+                <tr>
+                  <td>{centuryName(r.century)} century</td>
+                  <td class="num">{r.men != null ? <>{num(r.men)} <span class="muted small">({r.menN})</span></> : '–'}</td>
+                  <td class="num">{r.women != null ? <>{num(r.women)} <span class="muted small">({r.womenN})</span></> : '–'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {S.parentYoungest.length > 0 && (
+        <p class="small">
+          Youngest parents: {S.parentYoungest.map((p, i) => <>{i > 0 && ' · '}<a href={p.href}>{p.name}</a> ({p.age})</>)}
+          {S.parentOldest.length > 0 && <> · Oldest: {S.parentOldest.map((p, i) => <>{i > 0 && ' · '}<a href={p.href}>{p.name}</a> ({p.age})</>)}</>}
+        </p>
+      )}
+    </>
+  )}
 
-  <h2>How they earned a living</h2>
-  <p class="small muted">Occupations recorded for {S.occPeople} ancestors (some had more than one – a farmer and also a reeve). Most common:</p>
-  <ol class="rank cols">
-    {S.occupations.map((o) => <li><span class="nm">{o.name}</span><span class="track"><span class="fill" style={`width:${pctOf(o.count, maxOcc)}%`}></span></span><span class="val">{o.count}</span></li>)}
-  </ol>
-
-  <h2>Where they lived</h2>
-  <p class="small muted">Places linked to the most ancestors (birth, marriage, residence, death). All of them are on the <a href="/map/">map</a>.</p>
-  <ol class="rank cols">
-    {S.places.map((o) => <li><span class="nm">{o.name}</span><span class="track"><span class="fill place" style={`width:${pctOf(o.count, maxPlace)}%`}></span></span><span class="val">{o.count}{o.years && <span class="muted small"> · {o.years[0] === o.years[1] ? o.years[0] : `${o.years[0]}–${o.years[1]}`}</span>}</span></li>)}
-  </ol>
-
-  <h2>How many children they had</h2>
-  <p class="small muted">We searched mainly the direct line, so for most families we know only the one child the line continues through.
-    We know more children where we also recorded the ancestors' siblings, or where the family gives the number of children.</p>
-  <div class="kids-hist" role="img" aria-label="Number of families by number of known children">
-    {S.childHist.map((h) => (
-      <div class="col">
-        <span class="n">{h.count}</span>
-        <span class="bar" style={`height:${Math.max(2, (h.count / maxHist) * 100)}%`}></span>
-        <span class="x">{h.n === 9 ? '9+' : h.n}</span>
+  {(nameGroups[0][1].length > 0 || nameGroups[1][1].length > 0) && (
+    <>
+      <h2 id="names">Most common first names</h2>
+      <p class="small muted">The coloured bar shows which family lines carried each name. Click a name to see the individual ancestors.</p>
+      <div class="grid2 stat-grid">
+        {nameGroups.map(([t, xs]) => (
+          <div class="card">
+            <h3>{t} <span class="muted small">· {xs.length} distinct names</span></h3>
+            <ol class="names-list">
+              {xs.slice(0, TOP).map((n) => (
+                <li>
+                  <details>
+                    <summary>
+                      <span class="nm">{n.name}</span>
+                      <span class="name-bar" style={`width:${pctOf(n.count, xs[0].count)}%`} aria-hidden="true">
+                        {n.breakdown.map((r) => <span style={`flex:${r.people.length};background:${r.line.color}`} title={`${r.line.name} ${r.people.length}`}></span>)}
+                      </span>
+                      <span class="val">{n.count}×</span>
+                    </summary>
+                    <div class="name-people">
+                      {n.breakdown.map((r) => (
+                        <p><span class="dot" style={`background:${r.line.color}`}></span><strong>{r.line.name}</strong> ({r.people.length}):{' '}
+                          {r.people.map((p, i) => <>{i > 0 && ', '}<a href={p.href}>{p.name}</a>{p.years && <span class="muted small"> {p.years}</span>}</>)}</p>
+                      ))}
+                    </div>
+                  </details>
+                </li>
+              ))}
+            </ol>
+            {xs.length > TOP && (
+              <details class="names-more">
+                <summary class="small">More names ({xs.length - TOP})</summary>
+                <p class="small">{xs.slice(TOP).map((n, i) => <>{i > 0 && ' · '}{n.name}{n.count > 1 && <span class="muted"> {n.count}×</span>}</>)}</p>
+              </details>
+            )}
+          </div>
+        ))}
       </div>
-    ))}
-  </div>
-  <p class="small muted center">number of known children in the family (vertical bars = how many families)</p>
-  {S.biggestFamilies.length > 0 && <p class="small">Most children: {S.biggestFamilies.map((f, i) => <>{i > 0 && ' · '}<a href={f.href}>{f.names}</a> ({f.n})</>)}</p>}
+    </>
+  )}
+
+  {S.occupations.length > 0 && (
+    <>
+      <h2>How they earned a living</h2>
+      <p class="small muted">Occupations recorded for {S.occPeople} ancestors (some had more than one – a farmer and also a reeve). Most common:</p>
+      <ol class="rank cols">
+        {S.occupations.map((o) => <li><span class="nm">{o.name}</span><span class="track"><span class="fill" style={`width:${pctOf(o.count, maxOcc)}%`}></span></span><span class="val">{o.count}</span></li>)}
+      </ol>
+      {S.occupationsByCentury.centuries.length >= 2 && S.occupationsByCentury.rows.length >= 2 && (
+        <>
+          <h3>Occupations by century</h3>
+          <p class="small muted">Grouped by century of birth (or death if birth year is unknown). Shows occupations held by at least three ancestors.</p>
+          <div class="table-box stat-table-wrap">
+            <table class="stat-table">
+              <thead>
+                <tr>
+                  <th scope="col">Occupation</th>
+                  {S.occupationsByCentury.centuries.map((c) => <th scope="col" class="num">{centuryName(c)} c.</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {S.occupationsByCentury.rows.map((r) => (
+                  <tr>
+                    <td>{r.name}</td>
+                    {S.occupationsByCentury.centuries.map((c) => <td class="num">{r.byCent[c] ?? '–'}</td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </>
+  )}
+
+  {S.places.length > 0 && (
+    <>
+      <h2>Where they lived</h2>
+      <p class="small muted">Places linked to the most ancestors (birth, marriage, residence, death). All of them are on the <a href="/map/">map</a>.</p>
+      <ol class="rank cols">
+        {S.places.map((o) => <li><span class="nm">{o.name}</span><span class="track"><span class="fill place" style={`width:${pctOf(o.count, maxPlace)}%`}></span></span><span class="val">{o.count}{o.years && <span class="muted small"> · {o.years[0] === o.years[1] ? o.years[0] : `${o.years[0]}–${o.years[1]}`}</span>}</span></li>)}
+      </ol>
+    </>
+  )}
+
+  {S.families.length > 0 && (
+    <>
+      <h2>How many children they had</h2>
+      <p class="small muted">We searched mainly the direct line, so for most families we know only the one child the line continues through.
+        We know more children where we also recorded the ancestors' siblings, or where the family gives the number of children.</p>
+      <div class="kids-hist" role="img" aria-label="Number of families by number of known children">
+        {S.childHist.map((h) => (
+          <div class="col">
+            <span class="n">{h.count}</span>
+            <span class="bar" style={`height:${Math.max(2, (h.count / maxHist) * 100)}%`}></span>
+            <span class="x">{h.n === 9 ? '9+' : h.n}</span>
+          </div>
+        ))}
+      </div>
+      <p class="small muted center">number of known children in the family (vertical bars = how many families)</p>
+      {S.biggestFamilies.length > 0 && (
+        <p class="small">
+          Most children: {S.biggestFamilies.map((f, i) => <>{i > 0 && ' · '}<a href={f.href}>{f.names}</a> ({f.n})</>)}
+          {S.bigFamiliesEightPlus >= 2 && <span class="muted"> · {S.bigFamiliesEightPlus} families had 8 or more children</span>}
+        </p>
+      )}
+    </>
+  )}
   <Ornament />
 </Base>
+
+<style>
+  .names-list { list-style: none; padding: 0; margin: 0.4rem 0 0.6rem; display: grid; gap: 0.2rem; }
+  .names-list summary { display: grid; grid-template-columns: minmax(6rem, 8.5rem) minmax(0, 1fr) auto; gap: 0.6rem; align-items: center;
+    cursor: pointer; list-style: none; padding: 0.15rem 0.3rem; border-radius: 6px; font-size: 0.95rem; }
+  .names-list summary::-webkit-details-marker { display: none; }
+  .names-list summary:hover, .names-list details[open] summary { background: var(--accent-soft); }
+  .names-list .nm::after { content: ' ▸'; color: var(--soft); font-size: 0.75rem; }
+  .names-list details[open] .nm::after { content: ' ▾'; }
+  .name-bar { display: flex; height: 0.75rem; border-radius: 4px; overflow: hidden; min-width: 0.4rem; }
+  .names-list .val { font-variant-numeric: tabular-nums; }
+  .name-people { padding: 0.3rem 0.4rem 0.6rem 0.6rem; font-size: 0.88rem; }
+  .name-people p { margin: 0.25rem 0; }
+  .name-people .dot { margin-right: 0.35rem; }
+  .names-more summary { cursor: pointer; color: var(--accent); }
+  .causes-table { width: 100%; border-collapse: collapse; margin: 0.6rem 0 1rem; font-size: 0.95rem; }
+  .causes-table th { text-align: left; font-weight: 600; border-bottom: 1px solid var(--line, #ddd); padding: 0.3rem 0.4rem; }
+  .causes-table td { vertical-align: top; border-bottom: 1px solid var(--line, #eee); padding: 0.35rem 0.4rem; }
+  .causes-table .num { text-align: right; font-variant-numeric: tabular-nums; width: 4.5rem; }
+  .causes-table .share { width: 32%; white-space: nowrap; }
+  .causes-table .share .track { display: inline-block; width: calc(100% - 3.2rem); vertical-align: middle; }
+  .causes-table summary { cursor: pointer; }
+  .causes-table summary:hover { color: var(--accent); }
+  .causes-table ul { margin: 0.35rem 0 0.2rem 1rem; padding: 0; }
+  @media (max-width: 640px) { .causes-table .share { display: none; } }
+  .gap-hist { display: flex; align-items: flex-end; gap: 0.3rem; height: 10rem; max-width: 44rem; margin: 1rem auto 0.2rem; padding: 0 0.25rem; border-bottom: 1.5px solid var(--thread); }
+  .gap-hist .col { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; position: relative; }
+  .gap-hist .bar { width: 100%; background: linear-gradient(var(--gold), #D9B97F); border-radius: 5px 5px 0 0; }
+  .gap-hist .col.neg .bar { background: linear-gradient(var(--accent), #A84A38); }
+  .gap-hist .n { font-size: 0.72rem; color: var(--muted); margin-bottom: 0.15rem; font-variant-numeric: tabular-nums; }
+  .gap-hist .x { position: absolute; bottom: -1.4rem; font-size: 0.72rem; font-weight: 600; color: var(--ink); white-space: nowrap; }
+  @media (max-width: 640px) {
+    .gap-hist { gap: 0.15rem; height: 8.5rem; }
+    .gap-hist .n { font-size: 0.62rem; }
+    .gap-hist .x { font-size: 0.58rem; bottom: -1.25rem; }
+  }
+  .dist-bars { margin: 0.8rem 0 1rem; }
+  .stat-table-wrap { margin: 0.9rem 0 1.1rem; }
+  .stat-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+</style>
